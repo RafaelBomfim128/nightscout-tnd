@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Meu Nightscout</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/estilo.css">
+</head>
+<body>
+<header><h1>Meu Nightscout</h1><button id="sair" class="leve" hidden>Sair</button></header>
+<main>
+  <section id="aviso" class="cartao aviso" role="alert" hidden>
+    <h2 id="aviso-titulo"></h2>
+    <p id="aviso-texto"></p>
+    <p id="aviso-falta" class="falta" hidden></p>
+    <ul id="aviso-lista"></ul>
+    <button id="tentar">Tentar de novo</button>
+  </section>
+
+  <form id="entrar" class="cartao" hidden>
+    <h2>Digite a senha</h2>
+    <p>É a senha do Nightscout, também chamada de API Secret.</p>
+    <label for="senha">Senha</label>
+    <div class="linha"><input id="senha" type="password" autocomplete="current-password" autocapitalize="off" required><button type="button" id="ver" class="leve">Mostrar</button></div>
+    <p id="erro-senha" class="erro" role="alert"></p>
+    <button>Entrar</button>
+  </form>
+
+  <div id="painel" hidden>
+    <section class="cartao agora" id="agora">
+      <p class="valor"><span id="valor">--</span> <span id="seta" aria-hidden="true"></span></p>
+      <p id="detalhe"></p>
+      <p id="idade"></p>
+    </section>
+    <section class="cartao">
+      <div class="abas" role="group" aria-label="Período do gráfico"><button data-h="3" aria-pressed="true">3 h</button><button data-h="6">6 h</button><button data-h="12">12 h</button><button data-h="24">24 h</button></div>
+      <svg id="grafico" viewBox="0 0 360 200" role="img" aria-label="Gráfico das glicemias"></svg>
+      <p class="nota" id="resumo"></p>
+    </section>
+    <section class="cartao" id="cota">
+      <h2>Uso gratuito de hoje: <span id="cota-pct"></span></h2>
+      <div id="cota-barras"></div>
+      <p class="nota" id="cota-nota"></p>
+      <details id="dias" hidden><summary>Ver os últimos dias</summary><ul id="dias-lista"></ul></details>
+    </section>
+    <section class="cartao">
+      <h2>Anotações</h2>
+      <form id="anotar">
+        <div class="campos">
+          <label>Carboidrato (g)<input name="carbs" type="number" inputmode="decimal" min="0" max="500" step="any"></label>
+          <label>Insulina (U)<input name="insulin" type="number" inputmode="decimal" min="0" max="100" step="any"></label>
+        </div>
+        <label>Observação<input name="notes" maxlength="200"></label>
+        <button>Salvar anotação</button>
+        <p id="anotar-msg" role="status"></p>
+      </form>
+      <ul id="tratamentos"></ul>
+    </section>
+    <p class="nota centro">Protótipo em teste. Não use para decidir tratamento: confira sempre no aparelho ou no aplicativo do sensor.</p>
+  </div>
+</main>
+<script src="/nuvem.js" type="module"></script>
+</body>
+</html>

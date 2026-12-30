@@ -1,0 +1,25 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "tnd-nuvem-teste",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  // A página é arquivo estático: abre mesmo quando a cota do dia acaba, e assim consegue avisar.
+  "assets": {
+    "directory": "./public",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "none",
+    "run_worker_first": ["/api/*", "/pebble"]
+  },
+  "durable_objects": { "bindings": [{ "name": "NUVEM", "class_name": "Nuvem" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Nuvem"] }],
+  "vars": {
+    "UNIDADE": "mg/dl",
+    // "sim" deixa qualquer pessoa com o link ver as glicemias sem senha.
+    "LEITURA_PUBLICA": "nao",
+    // "sim" finge que a cota acabou, só para ver o aviso.
+    "SIMULAR_COTA": "nao"
+  }
+  // A senha (API_SECRET) nunca fica aqui: npx wrangler secret put API_SECRET
+}

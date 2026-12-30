@@ -1,0 +1,15 @@
+{
+  "name": "tnd-nuvem",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Protótipo: servidor compatível com a API v1 do Nightscout, feito para caber no plano gratuito da Cloudflare",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "test": "node --test test/*.test.mjs",
+    "publicar": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.172.1"
+  }
+}
