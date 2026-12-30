@@ -1,6 +1,6 @@
 {
   "name": "tnd-nuvem",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Protótipo: servidor compatível com a API v1 do Nightscout, feito para caber no plano gratuito da Cloudflare",
   "type": "module",

@@ -1,7 +1,7 @@
 import { ErroPedido, iguais, lerFiltros, sha1, textoEntradas } from './formato.js';
 export { Nuvem } from './nuvem.js';
 
-const VERSAO = '0.1.0';
+const VERSAO = '0.2.0';
 const CORS = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'GET, HEAD, POST, PUT, DELETE, OPTIONS',
@@ -96,6 +96,8 @@ async function rotear(pedido, env, url) {
   if (rota === '/api/v1/adminnotifies') return json({ status: 200, message: { notifies: [], notifyCount: 0 } });
   if (rota === '/api/nuvem/painel') return json({ ...(await chamar('painel')), unidade: env.UNIDADE || 'mg/dl', agora: Date.now() });
   if (rota === '/api/nuvem/cota') return json(await chamar('cota'));
+  if (rota === '/api/nuvem/config') return json(metodo === 'GET' ? await chamar('lerConfig') : await chamar('gravarConfig', { corpo: await lerCorpo(pedido) }));
+  if (rota === '/api/nuvem/relatorio') return json(await chamar('relatorio', { corpo: { dias: Number(url.searchParams.get('dias')), fuso: Number(url.searchParams.get('fuso')) } }));
 
   let m;
   if ((m = /^\/api\/v1\/entries(?:\/(sgv|mbg|cal|current))?$/.exec(rota))) {

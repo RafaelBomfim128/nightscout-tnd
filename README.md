@@ -7,11 +7,11 @@ Cada envio muda uma única linha do banco: o bloco do dia (`src/nuvem.js`). Não
 
 ## O que já faz
 - Glicemias, tratamentos, status do celular e perfil (API v1), `/pebble` e `/api/v2/properties`.
-- Página própria com valor, gráfico, anotações e contador da cota.
+- Página própria com quatro telas: Agora, Relatórios (com PDF), Anotações e Mais (cota, ligar aplicativos, ajustes).
 - Aviso claro quando a cota acaba. A senha é conferida sem usar o banco, então cota estourada não vira "senha incorreta".
 
 ## O que ainda não faz
-- API v3 e Socket.IO (AAPS, Loop, Trio), alarmes, importar histórico, apagar glicemias, senhas só de leitura.
+- Página oficial do Nightscout, API v3 e Socket.IO (AAPS, Loop, Trio), alarmes, importar histórico, apagar glicemias, senhas só de leitura.
 - O contador é aproximado e vale só para este Nightscout. A cota da Cloudflare é da conta inteira.
 
 ## Comandos

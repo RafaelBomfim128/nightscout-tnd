@@ -2,11 +2,14 @@ import { DurableObject } from 'cloudflare:workers';
 import {
   DIA, SETAS, TENDENCIA, ErroPedido, abrirEntrada, blocoVazio, diaDe, emMs, iguais, janela, normalizarEntrada, novoId, passa, porNoBloco, sha1,
 } from './formato.js';
+import { calcular } from './relatorio.js';
 
 export const LIMITES = { gravacoes: 100_000, leituras: 5_000_000, pedidos: 100_000 };
 const ESPERA_CONTADOR = 10_000; // junta o uso de 10 s em uma única gravação
 const MAX_ITENS = 50_000;
 const DIAS_NA_MEMORIA = 3;
+const FIXOS = ['perfil', 'config']; // guardados no "dia 0"
+const CONFIG_PADRAO = { nome: '', baixa: 70, alta: 180 };
 
 // Um Nightscout inteiro. A regra de ouro: cada envio muda UMA linha do banco (o bloco do dia), sem índices.
 export class Nuvem extends DurableObject {
@@ -90,10 +93,10 @@ export class Nuvem extends DurableObject {
   // Depois de uma consulta longa, devolve a memória dos dias antigos.
   esquecerAntigos() {
     const corte = diaDe(Date.now()) - DIAS_NA_MEMORIA;
-    for (const [tipo, d] of this.desde) if (d < corte && tipo !== 'perfil') this.desde.set(tipo, corte);
+    for (const [tipo, d] of this.desde) if (d < corte && !FIXOS.includes(tipo)) this.desde.set(tipo, corte);
     for (const chave of this.blocos.keys()) {
       const [t, d] = chave.split(':');
-      if (t !== 'perfil' && +d < corte) this.blocos.delete(chave);
+      if (!FIXOS.includes(t) && +d < corte) this.blocos.delete(chave);
     }
   }
 
@@ -271,6 +274,31 @@ export class Nuvem extends DurableObject {
     return saida;
   }
 
+  // ---------- Ajustes da página ----------
+  _lerConfig() { return { ...CONFIG_PADRAO, ...this.carregar('config', 0, 0)[0]?.[1] }; }
+  _gravarConfig({ corpo }) {
+    const nome = String(corpo?.nome ?? '').trim().slice(0, 30), baixa = Number(corpo?.baixa), alta = Number(corpo?.alta);
+    if (!(baixa >= 60 && baixa <= 100) || !(alta >= 120 && alta <= 250)) throw new ErroPedido(400, 'Use de 60 a 100 no limite de baixo e de 120 a 250 no de cima.');
+    const novo = { nome, baixa: Math.round(baixa), alta: Math.round(alta) };
+    this.gravar('config', 0, novo);
+    this.avisar({ tipo: 'config' });
+    return novo;
+  }
+
+  // ---------- Relatório: as contas ficam aqui, a página recebe só o resumo ----------
+  _relatorio({ corpo }) {
+    const dias = [1, 7, 14, 30, 90].includes(corpo.dias) ? corpo.dias : 14, fuso = Math.max(-840, Math.min(840, corpo.fuso || 0));
+    const ate = Date.now(), local = fuso * 60_000;
+    // 24 h corridas, ou dias inteiros contando hoje, a partir da meia-noite de quem está vendo
+    const de = dias === 1 ? ate - DIA : (diaDe(ate + local) - dias + 1) * DIA - local;
+    const r = calcular({
+      blocos: this.carregar('sgv', diaDe(de), diaDe(ate)), tratamentos: this.carregar('trat', diaDe(de), diaDe(ate)).flatMap(([, l]) => l),
+      de, ate, fuso, faixa: this._lerConfig(),
+    });
+    this.esquecerAntigos();
+    return { ...r, periodo: dias };
+  }
+
   // ---------- Resumos ----------
   _painel() {
     const agora = Date.now(), glicemias = [];
@@ -282,7 +310,7 @@ export class Nuvem extends DurableObject {
     return {
       glicemias, bateria: celular ? celular.uploaderBattery ?? celular.uploader.battery : null,
       tratamentos: this._lerTratamentos({ filtros: [], count: 200 }).filter((t) => Date.parse(t.created_at) > agora - DIA),
-      cota: this.cota(), diasAnteriores: this._cota().diasAnteriores,
+      config: this._lerConfig(), cota: this.cota(), diasAnteriores: this._cota().diasAnteriores,
     };
   }
 
