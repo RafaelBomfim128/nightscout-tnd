@@ -53,6 +53,8 @@ export function passa(doc, filtros) {
     if (op === '$exists') return (v !== undefined) === (valor !== 'false');
     if (op === '$in') return valor.split(/[|,]/).some((x) => v !== undefined && comparar(v, x) === 0);
     if (v === undefined || v === null) return op === '$ne';
+    const re = op === '$eq' && /^\/(.*)\/(i?)$/s.exec(valor); // find[notes]=/texto/i, usado nos relatórios oficiais
+    if (re) { try { return new RegExp(re[1], re[2]).test(String(v)); } catch { throw new ErroPedido(400, 'Busca inválida.'); } }
     const c = comparar(v, valor);
     return { $eq: c === 0, $ne: c !== 0, $gt: c > 0, $gte: c >= 0, $lt: c < 0, $lte: c <= 0 }[op];
   });

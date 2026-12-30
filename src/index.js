@@ -1,7 +1,8 @@
 import { ErroPedido, iguais, lerFiltros, sha1, textoEntradas } from './formato.js';
+import { status } from './oficial.js';
 export { Nuvem } from './nuvem.js';
 
-const VERSAO = '0.2.0';
+const VERSAO = '0.3.0';
 const CORS = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'GET, HEAD, POST, PUT, DELETE, OPTIONS',
@@ -34,20 +35,23 @@ async function senhaCerta(pedido, url, env) {
   return iguais(enviada.toLowerCase(), certa) || iguais(await sha1(enviada), certa);
 }
 
+function lerFormulario(texto) {
+  const o = {};
+  for (const [k, v] of new URLSearchParams(texto)) {
+    const partes = [...k.matchAll(/[^[\]]+/g)].map((x) => x[0]); let alvo = o;
+    if (!partes.length || partes.some((p) => p === '__proto__' || p === 'constructor' || p === 'prototype')) continue;
+    while (partes.length > 1) { const p = partes.shift(); alvo = alvo[p] && typeof alvo[p] === 'object' ? alvo[p] : (alvo[p] = {}); }
+    alvo[partes[0]] = v;
+  }
+  return o;
+}
+
 async function lerCorpo(pedido) {
   const texto = await pedido.text();
   if (texto.length > 2_000_000) throw new ErroPedido(413, 'Envio grande demais. Mande em partes menores.');
+  // A página oficial manda alguns formulários no formato antigo: a=1&b[c]=2
+  if (/x-www-form-urlencoded/.test(pedido.headers.get('content-type') ?? '') && !/^\s*[[{]/.test(texto)) return lerFormulario(texto);
   try { return JSON.parse(texto); } catch { throw new ErroPedido(400, 'O envio não está em JSON.'); }
-}
-
-function status(env) {
-  const agora = new Date();
-  return {
-    status: 'ok', name: 'nightscout', version: '15.0.0', servidor: `nuvem-tnd ${VERSAO}`,
-    serverTime: agora.toISOString(), serverTimeEpoch: agora.getTime(), apiEnabled: true, careportalEnabled: true, boluscalcEnabled: false,
-    settings: { units: env.UNIDADE || 'mg/dl', timeFormat: 24, customTitle: 'Nightscout', language: 'pt', theme: 'colors', enable: ['careportal', 'delta', 'direction', 'upbat', 'dbsize'], authDefaultRoles: env.LEITURA_PUBLICA === 'sim' ? 'readable' : 'denied', thresholds: { bgHigh: 250, bgTargetTop: 180, bgTargetBottom: 70, bgLow: 54 } },
-    extendedSettings: {}, authorized: null, runtimeState: 'loaded',
-  };
 }
 
 async function rotear(pedido, env, url) {
@@ -60,15 +64,24 @@ async function rotear(pedido, env, url) {
 
   // Quem abre o endereço do xDrip no navegador vai para a página.
   if (/^\/api(\/v1)?$/.test(rota) && metodo === 'GET') return Response.redirect(url.origin + '/', 302);
-  if (rota === '/api/v1/status') return json(status(env));
-  if (!env.API_SECRET || env.API_SECRET.length < 12) return json({ status: 500, message: 'Falta configurar a senha (API_SECRET) com 12 letras e números ou mais.' }, 500);
 
-  const autorizado = await senhaCerta(pedido, url, env);
+  const autorizado = !env.API_SECRET ? null : await senhaCerta(pedido, url, env);
   const podeLer = autorizado === true || env.LEITURA_PUBLICA === 'sim';
 
+  if (rota === '/api/v1/status' || rota === '/api/v1/status.js') {
+    let ajustes; // só busca nome e limites para quem tem a senha; sem banco, responde com o padrão
+    if (podeLer && env.SIMULAR_COTA !== 'sim') { try { ajustes = (await env.NUVEM.get(env.NUVEM.idFromName('principal')).pedido({ acao: 'ajustesOficiais' })).dados; } catch { /* cota: segue com o padrão */ } }
+    const corpo = status(env, ajustes, VERSAO);
+    if (rota.endsWith('.js')) return new Response(`this.serverSettings = ${JSON.stringify(corpo).replace(/</g, '\\u003c')};`, { headers: { 'content-type': 'application/javascript; charset=utf-8', 'cache-control': 'no-store', ...CORS } });
+    return json(corpo);
+  }
+
+  if (!env.API_SECRET || env.API_SECRET.length < 12) return json({ status: 500, message: 'Falta configurar a senha (API_SECRET) com 12 letras e números ou mais.' }, 500);
+
+  if (rota === '/api/v1/adminnotifies') return json({ status: 200, message: { notifies: [], notifyCount: 0 } });
   // A senha é conferida aqui, sem depender do banco: com a cota estourada, a resposta continua certa.
   if (rota === '/api/v1/verifyauth') {
-    return json({ status: 200, message: { canRead: podeLer, canWrite: autorizado === true, isAdmin: autorizado === true, message: autorizado ? 'OK' : 'UNAUTHORIZED', rolefound: autorizado ? 'FOUND' : 'NOTFOUND', permissions: autorizado ? 'ROLE' : 'DEFAULT' } });
+    return json({ status: 200, message: { canRead: podeLer, canWrite: autorizado === true, isAdmin: autorizado === true, message: autorizado ? 'OK' : 'UNAUTHORIZED', rolefound: 'NOTFOUND', permissions: autorizado ? 'ROLE' : 'DEFAULT' } });
   }
 
   const banco = env.NUVEM.get(env.NUVEM.idFromName('principal'));
@@ -93,8 +106,9 @@ async function rotear(pedido, env, url) {
   const consulta = { filtros: lerFiltros(url.searchParams), ...(n > 0 ? { count: n } : {}) };
 
   if (rota === '/api/v1/experiments/test') return json({ status: 'ok' });
-  if (rota === '/api/v1/adminnotifies') return json({ status: 200, message: { notifies: [], notifyCount: 0 } });
   if (rota === '/api/nuvem/painel') return json({ ...(await chamar('painel')), unidade: env.UNIDADE || 'mg/dl', agora: Date.now() });
+  if (rota === '/api/nuvem/completo') return json(await chamar('completo'));
+  if (/^\/api\/v1\/food(\/\w+)?$/.test(rota) && metodo === 'GET') return json([]);
   if (rota === '/api/nuvem/cota') return json(await chamar('cota'));
   if (rota === '/api/nuvem/config') return json(metodo === 'GET' ? await chamar('lerConfig') : await chamar('gravarConfig', { corpo: await lerCorpo(pedido) }));
   if (rota === '/api/nuvem/relatorio') return json(await chamar('relatorio', { corpo: { dias: Number(url.searchParams.get('dias')), fuso: Number(url.searchParams.get('fuso')) } }));
@@ -118,9 +132,10 @@ async function rotear(pedido, env, url) {
     if (metodo === 'GET') return json(await chamar('lerStatus', consulta));
     if (metodo === 'POST') return json(await chamar('gravarStatus', { corpo: await lerCorpo(pedido) }));
   }
+  if ((m = /^\/api\/v1\/profile\/([0-9a-f]{24})$/.exec(rota)) && metodo === 'DELETE') return json(await chamar('apagarPerfil', { id: m[1] }));
   if (rota === '/api/v1/profile' || rota === '/api/v1/profiles' || rota === '/api/v1/profile/current') {
     if (metodo === 'POST' || metodo === 'PUT') return json(await chamar('gravarPerfil', { corpo: await lerCorpo(pedido) }));
-    if (metodo === 'GET') { const p = await chamar('lerPerfil'); return json(rota.endsWith('current') ? p[0] ?? null : p); }
+    if (metodo === 'GET') { const p = await chamar('lerPerfil', { ...consulta, corpo: { crescente: url.searchParams.get('sort[startDate]') === '1' } }); return json(rota.endsWith('current') ? p[0] ?? null : p); }
   }
   if ((m = /^\/api\/v2\/properties(?:\/([\w,]+))?$/.exec(rota)) && metodo === 'GET') {
     const tudo = await chamar('propriedades');

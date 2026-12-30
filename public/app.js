@@ -63,7 +63,7 @@ async function abrir() {
     if (f.tipo === 'senha') { esquecer(); $('erro-senha').textContent = 'A senha mudou ou está incorreta. Digite de novo.'; mostrar('entrar'); } else await avisar(comoFalha(f));
   }
 }
-function esquecer() { senha = null; dados = null; relatorios.clear(); const w = ws; ws = null; w?.close(); guardado(CHAVE, null); $('senha-app').value = ''; $('app-pronto').hidden = true; }
+function esquecer() { senha = null; dados = null; relatorios.clear(); const w = ws; ws = null; w?.close(); guardado(CHAVE, null); guardado('apisecrethash', null); $('senha-app').value = ''; $('app-pronto').hidden = true; }
 
 // ---------- Ao vivo ----------
 function vivo(sim) { $('vivo').className = 'vivo' + (sim ? ' sim' : ''); $('vivo').textContent = sim ? 'Ao vivo' : 'Reconectando'; }
@@ -80,6 +80,8 @@ function conectar() {
       const por = new Map([...dados.glicemias, ...m.itens].map((g) => [g[0], g]));
       dados.glicemias = [...por.values()].filter((g) => g[0] > Date.now() - DIA).sort((a, b) => a[0] - b[0]);
     }
+    if (m.tipo === 'status') { const s = m.itens.find((x) => x.uploaderBattery !== undefined || x.uploader?.battery !== undefined); if (s) dados.bateria = s.uploaderBattery ?? s.uploader.battery; }
+    if (m.tipo === 'perfil') return;
     if (m.tipo === 'tratamentos' || m.tipo === 'config') { relatorios.clear(); abrir(); } else tudo();
   };
   meu.onclose = (e) => {

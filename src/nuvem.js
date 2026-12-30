@@ -2,6 +2,7 @@ import { DurableObject } from 'cloudflare:workers';
 import {
   DIA, SETAS, TENDENCIA, ErroPedido, abrirEntrada, blocoVazio, diaDe, emMs, iguais, janela, normalizarEntrada, novoId, passa, porNoBloco, sha1,
 } from './formato.js';
+import { limitesDe } from './oficial.js';
 import { calcular } from './relatorio.js';
 
 export const LIMITES = { gravacoes: 100_000, leituras: 5_000_000, pedidos: 100_000 };
@@ -162,7 +163,7 @@ export class Nuvem extends DurableObject {
       const b = mexidos.get(dia)?.b ?? structuredClone(this.ler('sgv', dia, blocoVazio));
       const mudou = porNoBloco(b, n);
       mexidos.set(dia, { b, mudou: mudou || mexidos.get(dia)?.mudou });
-      if (mudou && !n.extra && n.ms > agora - DIA) vivas.push([n.ms, n.valor, n.direcao]);
+      if (mudou && !n.extra && n.ms > agora - DIA) vivas.push([n.ms, n.valor, n.direcao, n.aparelho]);
     }
     this.gravarTudo([...mexidos].filter(([, x]) => x.mudou).map(([dia, x]) => ['sgv', dia, x.b]));
     if (vivas.length) this.avisar({ tipo: 'glicemias', itens: vivas });
@@ -191,12 +192,11 @@ export class Nuvem extends DurableObject {
   _gravarTratamentos({ corpo }) {
     const agora = Date.now(), saida = [], mudancas = new Map();
     const lista = (dia) => mudancas.get(dia) ?? structuredClone(this.ler('trat', dia, () => []));
-    for (const o of [].concat(corpo ?? [])) {
-      if (!o || typeof o !== 'object') throw new ErroPedido(400, 'Tratamento em formato inválido.');
+    for (const o of [].concat(corpo ?? []).flatMap(prepararTratamento)) {
       let ms = emMs(o.created_at ?? o.timestamp ?? o.date ?? o.mills ?? agora);
       if (Number.isNaN(ms)) ms = agora;
       const novo = { ...o, created_at: new Date(ms).toISOString() };
-      for (const k of ['carbs', 'insulin', 'glucose', 'duration']) {
+      for (const k of ['carbs', 'insulin', 'glucose', 'duration', 'protein', 'fat', 'percent', 'absolute', 'relative', 'rate', 'preBolus', 'splitNow', 'splitExt', 'enteredinsulin', 'targetTop', 'targetBottom']) {
         if (novo[k] === '' || novo[k] === null) delete novo[k];
         else if (typeof novo[k] === 'string' && Number.isFinite(Number(novo[k]))) novo[k] = Number(novo[k]);
       }
@@ -253,14 +253,23 @@ export class Nuvem extends DurableObject {
       if (lista.some((s) => s.created_at === novo.created_at && s.device === novo.device)) continue;
       lista.push(novo); mudou = true;
     }
-    if (mudou) this.gravar('status', dia, lista.slice(-60));
+    if (mudou) { this.gravar('status', dia, lista.slice(-60)); this.avisar({ tipo: 'status', itens: saida }); }
     return saida;
   }
 
   // ---------- Perfil ----------
-  _lerPerfil() { return this.carregar('perfil', 0, 0)[0]?.[1] ?? []; }
+  perfis() { return this.carregar('perfil', 0, 0)[0]?.[1] ?? []; }
+  _lerPerfil({ filtros = [], count = 50, corpo } = {}) {
+    const l = this.perfis().filter((p) => passa(p, filtros)).sort((a, b) => (Date.parse(b.startDate) || 0) - (Date.parse(a.startDate) || 0));
+    return (corpo?.crescente ? l.reverse() : l).slice(0, count);
+  }
+  _apagarPerfil({ id }) {
+    const antes = this.perfis(), l = antes.filter((p) => p._id !== id);
+    if (l.length !== antes.length) { this.gravar('perfil', 0, l); this.avisar({ tipo: 'perfil' }); }
+    return { n: antes.length - l.length, ok: 1 };
+  }
   _gravarPerfil({ corpo }) {
-    const atuais = [...this._lerPerfil()], saida = [];
+    const atuais = [...this.perfis()], saida = [];
     for (const o of [].concat(corpo ?? [])) {
       if (!o || typeof o !== 'object') throw new ErroPedido(400, 'Perfil em formato inválido.');
       const novo = { ...o, _id: o._id ?? novoId(Date.now()), created_at: o.created_at ?? new Date().toISOString() };
@@ -268,9 +277,10 @@ export class Nuvem extends DurableObject {
       if (i >= 0) atuais[i] = novo; else atuais.unshift(novo);
       saida.push(novo);
     }
-    const lista = atuais.slice(0, 10);
+    const lista = atuais.slice(0, 50);
     if (JSON.stringify(lista).length > 1_000_000) throw new ErroPedido(413, 'Perfil grande demais.');
     this.gravar('perfil', 0, lista);
+    this.avisar({ tipo: 'perfil' });
     return saida;
   }
 
@@ -297,6 +307,41 @@ export class Nuvem extends DurableObject {
     });
     this.esquecerAntigos();
     return { ...r, periodo: dias };
+  }
+
+  // ---------- Página oficial do Nightscout ----------
+  _ajustesOficiais() {
+    const tipos = { 'Site Change': 'cage', 'Sensor Change': 'sage', 'Sensor Start': 'sage', 'Insulin Change': 'iage', 'Pump Battery Change': 'bage' }, trocas = new Set(), hoje = diaDe(Date.now());
+    for (const [, lista] of this.carregar('trat', hoje - 62, hoje + 1)) for (const t of lista) if (tipos[t.eventType]) trocas.add(tipos[t.eventType]);
+    this.esquecerAntigos();
+    return { config: this._lerConfig(), temPerfil: this.perfis().some((p) => p.store && Object.keys(p.store).length > 0), trocas: [...trocas] };
+  }
+
+  // Tudo de que a página oficial precisa, em um pedido só.
+  _completo() {
+    const agora = Date.now(), sgvs = [], mbgs = [], cals = [];
+    for (const [dia, b] of this.carregar('sgv', diaDe(agora) - 2, diaDe(agora) + 1).reverse()) {
+      for (const l of b.e) {
+        const ms = dia * DIA + l[0]; if (ms < agora - 2 * DIA) continue;
+        const o = abrirEntrada(dia, b, l);
+        if (o.type === 'sgv') sgvs.push([ms, o.sgv, o.direction, o.device]);
+        else if (o.type === 'mbg') mbgs.push({ _id: o._id, mgdl: o.mbg, mills: ms, device: o.device, type: 'mbg' });
+        else if (o.type === 'cal') cals.push({ mills: ms, scale: o.scale, intercept: o.intercept, slope: o.slope, type: 'cal' });
+      }
+    }
+    // 2 dias e meio de tratamentos, mais a última troca de cada item (sensor, cateter...) nos últimos 62 dias
+    const falta = new Set(['Sensor Start', 'Sensor Change', 'Sensor Stop', 'Site Change', 'Insulin Change', 'Pump Battery Change', 'Profile Switch']), treatments = [];
+    for (const [, lista] of this.carregar('trat', diaDe(agora) - 62, diaDe(agora) + 1)) {
+      for (let i = lista.length - 1; i >= 0; i--) {
+        const t = lista[i], troca = falta.has(t.eventType) && Date.parse(t.created_at) <= agora && !(t.eventType === 'Profile Switch' && t.duration > 0);
+        if (troca) falta.delete(t.eventType);
+        if (troca || Date.parse(t.created_at) > agora - 2.5 * DIA) treatments.push(t);
+      }
+    }
+    const bytes = this.ctx.storage.sql.databaseSize, config = this._lerConfig();
+    const r = { sgvs, mbgs, cals, treatments: treatments.reverse(), profiles: this._lerPerfil({ count: 1 }), devicestatus: this._lerStatus({ filtros: [], count: 60 }).reverse(), dbstats: { dataSize: bytes, indexSize: 0 }, limites: limitesDe(config) };
+    this.esquecerAntigos();
+    return r;
   }
 
   // ---------- Resumos ----------
@@ -371,6 +416,20 @@ export class Nuvem extends DurableObject {
       try { ws.send(texto); } catch { /* página já fechada */ }
     }
   }
+}
+
+// Regras do Nightscout para o formulário de tratamentos: horário do evento e carboidrato de pré-bolus.
+function prepararTratamento(o) {
+  if (!o || typeof o !== 'object') throw new ErroPedido(400, 'Tratamento em formato inválido.');
+  const { eventTime, ...t } = o;
+  if (eventTime) t.created_at = eventTime;
+  if (t.eventType === 'Announcement') t.isAnnouncement = true;
+  for (const k of ['targetTop', 'targetBottom', 'carbs', 'insulin', 'percent', 'relative', 'notes', 'preBolus', 'glucose']) if (t[k] === '' || t[k] === '0' || t[k] === 0) delete t[k];
+  const pre = Number(t.preBolus), ms = emMs(t.created_at);
+  if (!pre || !t.carbs || Number.isNaN(ms) || t._id) return [t];
+  const depois = { created_at: new Date(ms + pre * 60_000).toISOString(), eventType: t.eventType, carbs: t.carbs, ...(t.notes ? { notes: t.notes } : {}), ...(t.enteredBy ? { enteredBy: t.enteredBy } : {}) };
+  delete t.carbs;
+  return [t, depois];
 }
 
 function mesmoConteudo(a, b) {
