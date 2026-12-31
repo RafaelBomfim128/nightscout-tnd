@@ -1,7 +1,9 @@
 {
-  "name": "tnd-nuvem",
-  "version": "0.7.0",
+  "name": "nightscout-tnd",
+  "version": "0.7.1",
   "private": true,
+  "license": "AGPL-3.0-or-later",
+  "repository": "https://github.com/RafaelBomfim128/nightscout-tnd",
   "description": "Protótipo: servidor compatível com a API v1 do Nightscout, feito para caber no plano gratuito da Cloudflare",
   "type": "module",
   "scripts": {

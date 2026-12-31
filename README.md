@@ -1,6 +1,8 @@
-# TnD Nuvem (protótipo)
+# Nightscout TnD
 
-Servidor compatível com a API v1 do Nightscout, feito para caber no plano gratuito da Cloudflare. Ainda em teste: não divulgar.
+Nightscout gratuito para as famílias do [Tecnologias no Diabetes](https://tecnologiasnodiabetes.com.br). Cada pessoa instala na própria conta da Cloudflare, sem cartão, e o servidor é feito para caber com folga no plano gratuito.
+
+> **Em teste.** Ainda não use como única forma de acompanhar a glicemia. Confira sempre no aparelho ou no aplicativo do sensor. Este programa não é um dispositivo médico, não orienta tratamento e não é mantido pela Nightscout Foundation.
 
 ## Por que gasta pouco
 Cada envio muda uma única linha do banco: o bloco do dia (`src/nuvem.js`). Não há índices, e a página aberta recebe as leituras sem gravar nada.
@@ -49,5 +51,9 @@ O programa oficial entra sem alteração. `scripts/traducao-br.json` corrige err
 ## Variáveis
 Valem os mesmos nomes do Nightscout (`BG_HIGH`, `BG_LOW`, `ENABLE`, `SHOW_PLUGINS`, `AUTH_DEFAULT_ROLES`, `CUSTOM_TITLE`...). O padrão está em `src/oficial.js`. Para mudar, crie a variável em Workers › o seu Nightscout › Settings › Variables. O criador mantém as variáveis ao atualizar. Os limites e o nome salvos na tela Mais valem mais que as variáveis.
 
-## Licença da página oficial
-O Nightscout usa a licença AGPL-3.0 (`public/nightscout/`). Antes de liberar para outras pessoas, o código deste projeto precisa ficar público, com os créditos.
+## Licença e créditos
+Licença [AGPL-3.0](LICENSE), a mesma do Nightscout: quem usa, muda ou oferece este programa a outras pessoas precisa deixar o código aberto.
+
+- A página completa e as peças em `src/nightscout/` são do [Nightscout](https://github.com/nightscout/cgm-remote-monitor), de seus colaboradores (`public/nightscout/`).
+- As regras de permissão usam o [shiro-trie](https://github.com/entrecode/shiro-trie), licença MIT, © entrecode GmbH.
+- O servidor, a página própria e o criador são do Tecnologias no Diabetes, projeto voluntário e gratuito.
