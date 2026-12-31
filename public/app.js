@@ -1,4 +1,5 @@
-import { barraPartida, classe, colunas, criar, daLinha, descrever, graficoAgora, graficoPadrao, hora, legenda, mapaSemana, num } from '/graficos.js';
+import { barraPartida, classe, colunas, criar, daLinha, descrever, graficoAgora, graficoDia, graficoPadrao, hora, legenda, mapaSemana, num, tituloDaAba } from '/graficos.js';
+import { comparavel, frases, tempo } from '/resumo.js';
 
 const $ = (id) => document.getElementById(id);
 const NOMES = { gravacoes: 'Gravações', leituras: 'Leituras', pedidos: 'Pedidos' };
@@ -8,7 +9,12 @@ const CHAVE = 'nuvem-senha', MIN = 60_000, DIA = 86_400_000;
 const proximaVolta = () => (Math.floor(Date.now() / DIA) + 1) * DIA;
 const guardado = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* navegador sem memória */ } return null; };
 
-let senha = guardado(CHAVE), dados = null, ws = null, tentativas = 0, voltaEm = 0, tela = 'agora';
+// Quem recebeu um link com ?token= entra com ele no lugar da senha. O endereço fica limpo depois.
+const doLink = new URLSearchParams(location.search).get('token');
+// Se este navegador já tem uma senha guardada, o link vale só nesta aba: quem administra não perde a dela.
+const daAba = (v) => { try { if (v) sessionStorage.setItem(CHAVE, v); return sessionStorage.getItem(CHAVE); } catch { return v; } };
+if (doLink) { if (guardado(CHAVE) && guardado(CHAVE) !== doLink) daAba(doLink); else guardado(CHAVE, doLink); history.replaceState(null, '', location.pathname + location.hash); }
+let senha = doLink || daAba() || guardado(CHAVE), dados = null, ws = null, tentativas = 0, voltaEm = 0, tela = 'agora';
 let horas = +guardado('nuvem-horas') || 6, periodo = +guardado('nuvem-periodo') || 14;
 const relatorios = new Map(); // período -> { em, r }; evita gastar cota ao trocar de aba
 
@@ -28,7 +34,7 @@ async function chamar(caminho, { corpo, method = corpo ? 'POST' : 'GET' } = {}, 
   return j;
 }
 
-const mostrar = (qual) => { for (const id of ['aviso', 'entrar', 'painel']) $(id).hidden = id !== qual; $('menu').hidden = $('vivo').hidden = qual !== 'painel'; };
+const mostrar = (qual) => { for (const id of ['aviso', 'entrar', 'painel']) $(id).hidden = id !== qual; $('menu').hidden = $('vivo').hidden = qual !== 'painel'; if (qual !== 'painel') document.title = 'Meu Nightscout'; }; // sem painel, o título não pode ficar com um valor antigo
 
 async function avisar(falha) {
   let titulo, texto, itens = []; voltaEm = 0;
@@ -63,7 +69,9 @@ async function abrir() {
     if (f.tipo === 'senha') { esquecer(); $('erro-senha').textContent = 'A senha mudou ou está incorreta. Digite de novo.'; mostrar('entrar'); } else await avisar(comoFalha(f));
   }
 }
-function esquecer() { senha = null; dados = null; relatorios.clear(); const w = ws; ws = null; w?.close(); guardado(CHAVE, null); guardado('apisecrethash', null); $('senha-app').value = ''; $('app-pronto').hidden = true; }
+function esquecer() {
+  senha = null; dados = null; relatorios.clear(); const w = ws; ws = null; w?.close();
+  if (daAba()) sessionStorage.removeItem(CHAVE); else { guardado(CHAVE, null); guardado('apisecrethash', null); } $('senha-app').value = ''; $('app-pronto').hidden = true; }
 
 // ---------- Ao vivo ----------
 function vivo(sim) { $('vivo').className = 'vivo' + (sim ? ' sim' : ''); $('vivo').textContent = sim ? 'Ao vivo' : 'Reconectando'; }
@@ -87,7 +95,8 @@ function conectar() {
   meu.onclose = (e) => {
     if (ws !== meu) return;
     ws = null; vivo(false);
-    if (!senha || e.code === 4001) return;
+    if (!senha) return;
+    if (e.code === 4001) { if (tentativas++ < 2) abrir(); return; } // token apagado ou senha trocada: a tela de entrada explica
     // Espera cada vez mais, para uma falha não gastar a cota de pedidos.
     setTimeout(() => { if (senha && !ws && !document.hidden && !voltaEm) abrir(); }, Math.min(15, 2 ** tentativas++) * MIN);
   };
@@ -115,15 +124,25 @@ function abas(id, atual, mudar) {
 abas('horas', horas, (v) => { horas = v; guardado('nuvem-horas', v); desenharAgora(); });
 abas('periodo', periodo, (v) => { periodo = v; guardado('nuvem-periodo', v); relatorio(); });
 
+// ---------- Aparência ----------
+function pintarTema() {
+  $('tema').setAttribute('aria-label', tema.escuro ? 'Usar modo claro' : 'Usar modo escuro'); $('tema').querySelector('use').setAttribute('href', tema.escuro ? '#i-sol' : '#i-lua');
+  for (const b of $('aparencia').children) b.setAttribute('aria-pressed', b.dataset.v === tema.escolha);
+}
+addEventListener('tema', pintarTema); pintarTema();
+$('tema').addEventListener('click', () => tema.mudar(tema.escuro ? 'claro' : 'escuro'));
+$('aparencia').addEventListener('click', (e) => { if (e.target.dataset?.v) tema.mudar(e.target.dataset.v); });
+
 // ---------- Tela Agora ----------
 function tudo() {
   $('nome').textContent = dados.config.nome || 'Meu Nightscout';
-  heroi(); cota(); ajustes(); if (tela === 'agora') desenharAgora();
+  const { anotar = true, ajustar = true } = dados.pode ?? {}; $('anotar').hidden = !anotar; $('ajustes').hidden = $('ligar-app').hidden = !ajustar;
+  heroi(); cota(); ajustes(); versaoNova(); if (tela === 'agora') desenharAgora();
 }
 function heroi() {
   const g = dados.glicemias, a = g.at(-1), f = dados.config, h = $('heroi');
   $('bateria').textContent = dados.bateria != null ? `${dados.bateria}%` : 'Sem dado';
-  if (!a) { h.className = 'heroi velha'; $('estado').textContent = 'Sem leituras em 24 horas'; $('valor').textContent = '--'; $('seta').hidden = true; $('idade').textContent = 'Nenhuma'; $('mudanca').textContent = 'Sem dado'; document.title = 'Meu Nightscout'; return; }
+  if (!a) { h.className = 'heroi velha vazia'; $('estado').textContent = 'Sem leituras em 24 horas'; $('valor').textContent = '--'; $('seta').hidden = true; $('idade').textContent = 'Nenhuma'; $('mudanca').textContent = 'Sem dado'; document.title = 'Meu Nightscout'; return; }
   const min = Math.max(0, Math.round((Date.now() - a[0]) / MIN)), velha = min > 15, c = classe(a[1], f);
   const antes = g.findLast((x) => a[0] - x[0] >= 4.5 * MIN && a[0] - x[0] < 16 * MIN), dif = antes ? Math.round((a[1] - antes[1]) / ((a[0] - antes[0]) / (5 * MIN))) : null;
   h.className = 'heroi ' + (velha ? 'velha' : c);
@@ -136,7 +155,7 @@ function heroi() {
   }
   $('idade').textContent = velha ? `às ${hora(a[0])}` : min < 1 ? 'agora' : `há ${min} min`;
   $('mudanca').textContent = dif === null ? 'Sem dado' : `${dif > 0 ? '+' : ''}${dif}`;
-  document.title = velha ? 'Sem leitura nova' : `${a[1]} mg/dL`;
+  document.title = velha ? 'Sem leitura nova' : tituloDaAba(a[1], dif, a[2]);
 }
 const balde = (rotulo, valor, extra) => criar('div', { class: 'balde' }, criar('span', { textContent: rotulo }), criar('strong', { textContent: valor }), extra && ' ', extra && criar('small', { textContent: extra }));
 
@@ -152,39 +171,86 @@ function desenharAgora() {
 }
 
 // ---------- Relatórios ----------
+const curta = (s) => s.slice(8) + '/' + s.slice(5, 7), pct = (n) => num(n) + '%', nota = (s) => criar('p', { class: 'nota', textContent: s });
+const semana = (s, tamanho) => new Date(s + 'T12:00').toLocaleDateString('pt-BR', { weekday: tamanho }).replace('.', '');
+let aberto = null; // relatório que está na tela
 async function relatorio() {
-  const qual = periodo, salvo = relatorios.get(qual); let r = salvo && Date.now() - salvo.em < 10 * MIN ? salvo.r : null;
+  const qual = typeof periodo === 'number' ? `dias=${periodo}` : `de=${periodo.de}&ate=${periodo.ate}`, salvo = relatorios.get(qual); let r = salvo && Date.now() - salvo.em < 10 * MIN ? salvo.r : null;
+  marcada = qual;
   if (!r) {
     $('rel-msg').hidden = false; $('rel-msg').textContent = 'Montando o relatório…';
-    try { r = await chamar(`/api/nuvem/relatorio?dias=${qual}&fuso=${-new Date().getTimezoneOffset()}`); relatorios.set(qual, { em: Date.now(), r }); }
-    catch (f) { const x = comoFalha(f); if (x.tipo === 'cota') await avisar(x); else $('rel-msg').textContent = 'Não consegui montar o relatório. Tente de novo em instantes.'; return; }
-    if (qual !== periodo || tela !== 'relatorios') return;
+    try { r = await chamar(`/api/nuvem/relatorio?${qual}&fuso=${-new Date().getTimezoneOffset()}`); relatorios.set(qual, { em: Date.now(), r }); }
+    catch (f) { const x = comoFalha(f); if (x.tipo === 'cota') await avisar(x); else $('rel-msg').textContent = x.mensagem || 'Não consegui montar o relatório. Tente de novo em instantes.'; return; }
+    if (qual !== marcada || tela !== 'relatorios') return;
   }
-  const vazio = !r.total; $('rel-msg').hidden = !vazio; $('imprimir').hidden = vazio;
-  if (vazio) { $('rel-msg').textContent = 'Ainda não há leituras neste período. Quando o sensor enviar dados, o relatório aparece aqui.'; $('relatorio').replaceChildren(); return; }
-  const t = r.total, f = r.faixa, data = (ms) => new Date(ms).toLocaleDateString('pt-BR'), cartao = (titulo, classeExtra, ...x) => criar('section', { class: 'cartao ' + classeExtra }, criar('h2', { textContent: titulo }), ...x), nota = (s) => criar('p', { class: 'nota', textContent: s });
+  const vazio = !r.total, data = (ms) => new Date(ms).toLocaleDateString('pt-BR'); $('rel-msg').hidden = !vazio; $('imprimir').hidden = vazio; aberto = r;
+  $('rel-periodo').textContent = data(r.de) === data(r.ate) ? data(r.de) : `${data(r.de)} a ${data(r.ate)}`;
+  if (vazio) { $('rel-msg').textContent = 'Não há leituras neste período. Quando o sensor enviar dados, o relatório aparece aqui.'; $('relatorio').replaceChildren(); desenhos = null; return; }
+  const t = r.total, f = r.faixa, varios = r.dias.length > 1, cartao = (titulo, classeExtra, ...x) => criar('section', { class: 'cartao ' + classeExtra }, criar('h2', { textContent: titulo }), ...x);
   $('cabeca-pdf').textContent = `${dados.config.nome ? dados.config.nome + '. ' : ''}Período: ${data(r.de)} a ${data(r.ate)}. Faixa usada: ${f.baixa} a ${f.alta} mg/dL.`;
   const muitoBaixo = Math.min(54, f.baixa), muitoAlto = Math.max(250, f.alta);
   const linhas = [['alta', `Muito alta (mais de ${muitoAlto})`, t.muitoAlto], ['alta', `Alta (${f.alta + 1} a ${muitoAlto})`, t.alto], ['alvo', `Na faixa (${f.baixa} a ${f.alta})`, t.alvo], ['baixa', `Baixa (${muitoBaixo} a ${f.baixa - 1})`, t.baixo], ['baixa', `Muito baixa (menos de ${muitoBaixo})`, t.muitoBaixo]];
-  const gPadrao = criar('div', { class: 'grafico' }), gDias = criar('div', { class: 'grafico' }), gHoras = criar('div', { class: 'grafico' }), leg = () => criar('p', { class: 'legenda' }, ...legenda());
-  const curta = (s) => s.slice(8) + '/' + s.slice(5, 7), pct = (n) => num(n) + '%', cresc = r.dias.toReversed();
-  const poucos = t.comDados < 70 ? nota(`Há leituras em ${t.comDados}% do período. Com menos de 70%, os números podem não representar bem o dia a dia.`) : null;
-  $('relatorio').replaceChildren(
-    cartao('Tempo na faixa', '', barraPartida(daLinha(t)), criar('ul', { class: 'faixas' }, ...linhas.map(([k, s, v]) => criar('li', { class: k === 'alvo' ? 'foco' : '', vars: { '--c': `var(--${k})` } }, criar('span', { textContent: s }), criar('strong', { textContent: pct(v) })))), nota(`Na faixa estreita, de 70 a 140: ${pct(t.estreita)}.`), poucos),
+  const gPadrao = criar('div', { class: 'grafico' }), gDias = criar('div', { class: 'grafico' }), gHoras = criar('div', { class: 'grafico' }), minis = criar('div', { class: 'minis' }), leg = () => criar('p', { class: 'legenda' }, ...legenda()), cresc = r.dias.toReversed();
+  const mais = criar('button', { type: 'button', class: 'leve cheio', hidden: r.dias.length <= 14, textContent: `Mostrar mais ${r.dias.length - 14} dias` }); let quantos = 14;
+  mais.addEventListener('click', () => { quantos = Infinity; mais.hidden = true; curvas(false); });
+  // Na tela, o dia mais recente vem primeiro. No papel, vai do mais antigo ao mais novo, como os médicos leem.
+  const curvas = (papel) => {
+    const l = r.dias.slice(0, papel ? 14 : quantos), caixas = (papel ? l.toReversed() : l).map((d) => {
+      const g = criar('div', { class: 'grafico' }), b = criar('button', { type: 'button', class: 'mini', 'aria-label': `Abrir ${semana(d.data, 'long')}, ${curta(d.data)}: ${Math.round(d.alvo)}% na faixa` }, criar('span', {}, criar('b', { textContent: curta(d.data) + ' ' }, criar('span', { textContent: semana(d.data, 'short') })), criar('b', { textContent: Math.round(d.alvo) + '%' })), g);
+      if (papel) { g.dataset.largura = 84; g.dataset.altura = 50; } b.addEventListener('click', () => abrirDia(r.dias.indexOf(d))); return [b, g, d];
+    });
+    minis.replaceChildren(...caixas.map((x) => x[0])); for (const [, g, d] of caixas) { g.dataset.largura ??= g.clientWidth || 130; graficoDia(g, d, r.passo, f, false); }
+  };
+  const lado = (cab, classeExtra, ...corpo) => criar('table', { class: 'comparar ' + classeExtra }, criar('thead', {}, criar('tr', {}, ...cab.map((c) => (c ? criar('th', { scope: 'col', textContent: c }) : criar('td'))))), criar('tbody', {}, ...corpo.map(([n, ...v]) => criar('tr', {}, criar('th', { scope: 'row', textContent: n }), ...v.map((x) => criar('td', { textContent: x }))))));
+  const a = r.anterior, ep = r.episodios, { baixas: bx, altas: at } = ep, dura = (x, k) => (x.n ? tempo(x[k]) : '-'), antes = r.periodo === 1 ? 'o dia anterior' : `os ${r.periodo} dias anteriores`;
+  $('relatorio').replaceChildren(...[
+    cartao('Em poucas palavras', 'largo', criar('ul', { class: 'frases' }, ...frases(r).map((s) => criar('li', { textContent: s }))), !comparavel(r) && nota('A comparação com o período anterior aparece quando houver leituras em pelo menos 70% dos dois períodos.')),
+    cartao('Tempo na faixa', '', barraPartida(daLinha(t)), criar('ul', { class: 'faixas' }, ...linhas.map(([k, s, v]) => criar('li', { class: k === 'alvo' ? 'foco' : '', vars: { '--c': `var(--${k})` } }, criar('span', { textContent: s }), criar('strong', { textContent: pct(v) })))), nota(`Na faixa estreita, de 70 a 140: ${pct(t.estreita)}.`)),
     cartao('Resumo do período', '', criar('div', { class: 'baldes', vars: { 'margin-top': '.8rem' } }, balde('Média', t.media, 'mg/dL'), balde('Glicada estimada (GMI)', pct(t.gmi)), balde('Variação (CV)', pct(t.variacao)), balde('Desvio padrão', t.desvio, 'mg/dL'), balde('Menor e maior', `${t.min} e ${t.max}`), balde('Tempo com leituras', `${t.comDados}%`)), nota('A glicada estimada vem só do sensor e não substitui o exame de sangue.')),
-    cartao('Padrão do dia', 'largo', nota('Junta todos os dias do período em um só, para mostrar em que horários a glicemia costuma subir ou descer.'), gPadrao, criar('p', { class: 'legenda' }, criar('span', { vars: { '--c': 'var(--brand)' }, textContent: 'Linha: valor do meio' }), criar('span', { vars: { '--c': 'color-mix(in srgb, var(--brand) 40%, var(--card))' }, textContent: 'Escuro: metade das leituras' }), criar('span', { vars: { '--c': 'color-mix(in srgb, var(--brand) 16%, var(--card))' }, textContent: 'Claro: quase todas' }))),
-    r.dias.length > 1 && cartao('Dia a dia', r.dias.length > 31 ? 'largo' : '', gDias, leg()),
-    cartao('Hora a hora', '', gHoras, leg()),
-    qual >= 7 && cartao('Mapa da semana', 'largo', criar('p', { class: 'nota' }, 'Média de cada hora, por dia da semana.', criar('span', { class: 'so-celular', textContent: ' Arraste para o lado para ver o dia todo.' })), criar('div', { class: 'rolar', tabIndex: 0 }, mapaSemana(r.mapa, f)), leg()),
-    cartao('Tabela dos dias', 'largo quebra', criar('div', { class: 'rolar', tabIndex: 0 }, tabela(r.dias))),
-  );
-  desenhos = () => {
-  graficoPadrao(gPadrao, r.porHora, f);
-  if (r.dias.length > 1) colunas(gDias, cresc.map((d) => ({ curto: curta(d.data), nome: curta(d.data), p: daLinha(d) })), 'Tempo na faixa em cada dia');
-  colunas(gHoras, r.faixasPorHora.map((x, h) => ({ curto: `${h}h`, nome: `${h}h às ${h + 1}h`, p: x && daLinha({ muitoBaixo: x[0], baixo: x[1], alvo: x[2], alto: x[3], muitoAlto: x[4] }) })), 'Tempo na faixa em cada hora do dia');
+    comparavel(r) && cartao('Comparação', 'p2', nota(`Antes: ${antes}.`), lado(['', 'Antes', 'Período'], '', ['Na faixa', pct(a.alvo), pct(t.alvo)], ['Alta', pct(a.alto + a.muitoAlto), pct(t.alto + t.muitoAlto)], ['Baixa', pct(a.baixo + a.muitoBaixo), pct(t.baixo + t.muitoBaixo)], ['Média (mg/dL)', a.media, t.media], ['Variação (CV)', pct(a.variacao), pct(t.variacao)], ['Glicada estimada', pct(a.gmi), pct(t.gmi)])),
+    cartao('Baixas e altas', comparavel(r) ? 'p2' : 'largo p2', nota(`Baixa: menos de ${f.baixa}. Alta: mais de ${f.alta}. Só conta quando dura 15 minutos ou mais, no horário em que começou.`), lado(['', 'Baixas', 'Altas'], 'igual', ['Quantas', bx.n, at.n], ['Duração média', dura(bx, 'media'), dura(at, 'media')], ['A mais longa', dura(bx, 'maior'), dura(at, 'maior')], ...['De madrugada', 'De manhã', 'À tarde', 'À noite'].map((s, i) => [s, bx.partes[i], at.partes[i]]))),
+    r.dias.length > 2 && cartao('Padrão do dia', 'largo', nota('Junta todos os dias do período em um só, para mostrar em que horários a glicemia costuma subir ou descer.'), gPadrao, criar('p', { class: 'legenda' }, criar('span', { vars: { '--c': 'var(--brand)' }, textContent: 'Linha: valor do meio' }), criar('span', { vars: { '--c': 'color-mix(in srgb, var(--brand) 42%, var(--card))' }, textContent: 'Escuro: metade das leituras' }), criar('span', { vars: { '--c': 'color-mix(in srgb, var(--brand) 18%, var(--card))' }, textContent: 'Claro: 9 de cada 10' }))),
+    cartao('Curva de cada dia', 'largo', criar('p', { class: 'nota' }, 'A porcentagem é o tempo na faixa.', criar('span', { class: 'na-tela', textContent: ' Toque em um dia para ver os detalhes.' })), minis, mais),
+    varios && cartao('Dia a dia', r.dias.length > 31 ? 'largo p3' : 'p3', gDias, leg()),
+    cartao('Hora a hora', !varios || r.dias.length > 31 ? 'largo p3' : 'p3', gHoras, leg()),
+    r.periodo >= 7 && cartao('Mapa da semana', 'largo p3', criar('p', { class: 'nota' }, 'Média de cada hora, por dia da semana.', criar('span', { class: 'so-celular', textContent: ' Arraste para o lado para ver o dia todo.' })), criar('div', { class: 'rolar', tabIndex: 0 }, mapaSemana(r.mapa, f)), leg()),
+    cartao('Tabela dos dias', 'largo quebra p3', criar('div', { class: 'rolar', tabIndex: 0 }, tabela(r.dias))),
+  ].filter(Boolean));
+  desenhos = (papel = false) => {
+    if (r.dias.length > 2) graficoPadrao(gPadrao, r.curva, f);
+    curvas(papel);
+    if (varios) colunas(gDias, cresc.map((d) => ({ curto: curta(d.data), nome: curta(d.data), p: daLinha(d) })), 'Tempo na faixa em cada dia');
+    colunas(gHoras, r.faixasPorHora.map((x, h) => ({ curto: `${h}h`, nome: `${h}h às ${h + 1}h`, p: x && daLinha({ muitoBaixo: x[0], baixo: x[1], alvo: x[2], alto: x[3], muitoAlto: x[4] }) })), 'Tempo na faixa em cada hora do dia');
   };
   desenhos();
 }
+let marcada = '';
+
+// Um dia aberto, em tela cheia
+let qualDia = 0;
+function abrirDia(i) {
+  const d = aberto?.dias[i]; if (!d) return;
+  qualDia = i; $('dia-titulo').textContent = `${semana(d.data, 'long')}, ${curta(d.data)}`; if (!$('dia').open) $('dia').showModal();
+  graficoDia($('g-dia'), d, aberto.passo, aberto.faixa, true);
+  $('dia-legenda').replaceChildren(...(d.notas.length ? [criar('span', { vars: { '--c': 'var(--brand)' }, textContent: 'C carboidrato, I insulina, + os dois' })] : []));
+  $('dia-baldes').replaceChildren(balde('Tempo na faixa', pct(d.alvo)), balde('Média', d.media, 'mg/dL'), balde('Menor e maior', `${d.min} e ${d.max}`), balde('Variação (CV)', pct(d.variacao)), ...(d.carbo || d.insulina ? [balde('Carboidrato anotado', num(d.carbo), 'g'), balde('Insulina anotada', num(d.insulina, 2), 'U')] : []));
+  $('dia-antes').disabled = i >= aberto.dias.length - 1; $('dia-depois').disabled = i === 0;
+}
+$('dia-antes').addEventListener('click', () => abrirDia(qualDia + 1)); $('dia-depois').addEventListener('click', () => abrirDia(qualDia - 1));
+$('dia-fechar').addEventListener('click', () => $('dia').close()); $('dia').addEventListener('click', (e) => { if (e.target === $('dia')) $('dia').close(); });
+
+// Datas escolhidas pela pessoa
+const diaLocal = (ms) => new Date(ms - new Date(ms).getTimezoneOffset() * MIN).toISOString().slice(0, 10);
+$('abrir-datas').addEventListener('click', () => {
+  const x = $('datas'); x.hidden = !x.hidden; $('abrir-datas').setAttribute('aria-expanded', String(!x.hidden)); if (x.hidden) return;
+  x.de.max = x.ate.max = diaLocal(Date.now()); x.de.value ||= diaLocal(aberto?.de ?? Date.now() - 13 * DIA); x.ate.value ||= diaLocal(aberto?.ate ?? Date.now());
+});
+$('datas').addEventListener('submit', (e) => {
+  e.preventDefault(); const { de, ate } = e.target, dias = (Date.parse(ate.value) - Date.parse(de.value)) / DIA + 1, erro = dias < 1 ? 'A primeira data precisa vir antes da última.' : dias > 90 ? 'Escolha no máximo 90 dias.' : '';
+  $('datas-msg').textContent = erro; if (erro) return;
+  periodo = { de: de.value, ate: ate.value }; for (const b of $('periodo').children) b.setAttribute('aria-pressed', 'false');
+  $('datas').hidden = true; $('abrir-datas').setAttribute('aria-expanded', 'false'); relatorio();
+});
 function tabela(dias) {
   const tem = dias.some((d) => d.carbo || d.insulina), cols = ['Dia', 'Na faixa', 'Alta', 'Baixa', 'Média', 'Menor', 'Maior', 'CV', ...(tem ? ['Carbo (g)', 'Insulina (U)'] : [])];
   return criar('table', {}, criar('thead', {}, criar('tr', {}, ...cols.map((c) => criar('th', { scope: 'col', textContent: c })))), criar('tbody', {}, ...dias.map((d) => { const p = daLinha(d); return criar('tr', {}, ...[d.data.split('-').reverse().slice(0, 2).join('/'), num(p.alvo) + '%', num(p.alta) + '%', num(p.baixa) + '%', d.media, d.min, d.max, num(d.variacao) + '%', ...(tem ? [num(d.carbo), num(d.insulina, 2)] : [])].map((x) => criar('td', { textContent: x }))); })));
@@ -194,8 +260,8 @@ $('imprimir').addEventListener('click', () => print());
 let desenhos = null;
 function paraPapel(sim) {
   if (tela !== 'relatorios' || !desenhos) return;
-  for (const g of document.querySelectorAll('#relatorio .grafico')) if (sim) g.dataset.largura = g.closest('.largo') ? 670 : 325; else delete g.dataset.largura;
-  desenhos();
+  for (const g of document.querySelectorAll('#relatorio > .cartao > .grafico')) if (sim) { g.dataset.largura = g.closest('.largo') ? 670 : 325; g.dataset.altura = g.closest('.p3') ? 105 : 160; } else { delete g.dataset.largura; delete g.dataset.altura; }
+  desenhos(sim);
 }
 addEventListener('beforeprint', () => paraPapel(true)); addEventListener('afterprint', () => paraPapel(false));
 
@@ -210,6 +276,7 @@ async function anotacoes() {
   $('lista-anotacoes').replaceChildren(...[...dias].flatMap(([k, itens]) => [
     criar('h3', { class: 'data', textContent: k === new Date().toDateString() ? 'Hoje' : new Date(k).toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }) }),
     criar('ul', { class: 'lista' }, ...itens.map((t) => {
+      if (dados.pode && !dados.pode.apagar) return criar('li', { class: 'anot' }, criar('time', { textContent: hora(Date.parse(t.created_at)) }), criar('span', { textContent: descrever(t) }));
       const b = criar('button', { type: 'button', class: 'leve', 'aria-label': 'Apagar esta anotação', innerHTML: '<svg aria-hidden="true"><use href="#i-lixo"/></svg>' });
       b.addEventListener('click', async () => { if (!confirm(`Apagar "${descrever(t)}"? Não dá para desfazer.`)) return; b.disabled = true; try { await chamar('/api/v1/treatments/' + encodeURIComponent(t._id), { method: 'DELETE' }); await anotacoes(); } catch (f) { b.disabled = false; const x = comoFalha(f); if (x.tipo === 'cota') await avisar(x); else alert('Não consegui apagar. Tente de novo.'); } });
       return criar('li', { class: 'anot' }, criar('time', { textContent: hora(Date.parse(t.created_at)) }), criar('span', { textContent: descrever(t) }), b);
@@ -245,6 +312,18 @@ $('ajustes').addEventListener('submit', async (e) => {
   try { dados.config = await chamar('/api/nuvem/config', { method: 'PUT', corpo: { nome: x.nome.value, baixa: +x.baixa.value, alta: +x.alta.value } }); relatorios.clear(); tudo(); msg.textContent = 'Ajustes salvos.'; }
   catch (y) { if (y.tipo === 'cota') await avisar(y); else msg.textContent = y.mensagem || 'Não consegui salvar. Tente de novo.'; } finally { e.submitter.disabled = false; }
 });
+// Uma vez por dia, pergunta ao criador se há versão nova. É um arquivo parado: não gasta cota nem leva dados.
+let olhei = false;
+async function versaoNova() {
+  $('versao').textContent = `Versão ${dados.versao}, com o Nightscout completo ${dados.oficial}.`;
+  if (olhei || !/^https:\/\//.test(dados.criador ?? '')) return;
+  olhei = true;
+  const hoje = new Date().toDateString(); let [dia, nova] = (guardado('nuvem-versao') ?? '|').split('|');
+  if (dia !== hoje) { try { nova = String((await (await fetch(dados.criador + '/versao.json')).json()).versao); guardado('nuvem-versao', `${hoje}|${nova}`); } catch { return; } }
+  const n = (v) => v.split('.').reduce((s, x) => s * 1000 + (+x || 0), 0);
+  const tem = !!nova && n(nova) > n(dados.versao); $('versao-nova').hidden = !tem; $('ir-atualizar').href = dados.criador;
+  $('versao').textContent += tem ? ' Há uma mais nova.' : ' É a mais nova.';
+}
 $('url-site').textContent = location.origin;
 $('senha-app').addEventListener('input', async (e) => {
   const v = e.target.value.trim(), certa = v !== '' && (await sha1(v)) === senha;
@@ -258,8 +337,8 @@ $('entrar').addEventListener('submit', async (e) => {
   e.preventDefault();
   const botao = e.submitter, chave = await sha1($('senha').value.trim()); botao.disabled = true; $('erro-senha').textContent = '';
   try {
-    const r = await chamar('/api/v1/verifyauth', {}, chave);
-    if (r.message?.isAdmin !== true) { $('erro-senha').textContent = 'Senha incorreta. Confira as letras maiúsculas e minúsculas.'; return; }
+    const r = await chamar('/api/v1/verifyauth', {}, chave); // vale a senha ou um token que permite ver
+    if (!r.message?.isAdmin && !(r.message?.canRead && r.message.rolefound === 'FOUND')) { $('erro-senha').textContent = 'Senha incorreta. Confira as letras maiúsculas e minúsculas.'; return; }
     senha = chave; guardado(CHAVE, chave); $('senha').value = ''; await abrir();
   } catch (f) { await avisar(comoFalha(f)); } finally { botao.disabled = false; }
 });

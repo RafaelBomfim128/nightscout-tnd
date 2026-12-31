@@ -1,16 +1,16 @@
 import { DurableObject } from 'cloudflare:workers';
+import { PAPEIS, TUDO, comToken, identificar, pode, resumoDoAcesso } from './acesso.js';
 import {
-  DIA, SETAS, TENDENCIA, ErroPedido, abrirEntrada, blocoVazio, diaDe, emMs, iguais, janela, normalizarEntrada, novoId, passa, porNoBloco, sha1,
+  DIA, SETAS, TENDENCIA, ErroPedido, abrirEntrada, blocoVazio, diaDe, emMs, hashDaSenha, janela, normalizarEntrada, novoId, passa, porNoBloco,
 } from './formato.js';
-import { limitesDe } from './oficial.js';
-import { calcular } from './relatorio.js';
+import { configInicial, limitesDe, papeisPadrao } from './oficial.js';
+import { calcular, resumoDe } from './relatorio.js';
 
 export const LIMITES = { gravacoes: 100_000, leituras: 5_000_000, pedidos: 100_000 };
 const ESPERA_CONTADOR = 10_000; // junta o uso de 10 s em uma única gravação
 const MAX_ITENS = 50_000;
 const DIAS_NA_MEMORIA = 3;
-const FIXOS = ['perfil', 'config']; // guardados no "dia 0"
-const CONFIG_PADRAO = { nome: '', baixa: 70, alta: 180 };
+const FIXOS = ['perfil', 'config', 'auth', 'food']; // guardados no "dia 0"
 
 // Um Nightscout inteiro. A regra de ouro: cada envio muda UMA linha do banco (o bloco do dia), sem índices.
 export class Nuvem extends DurableObject {
@@ -118,15 +118,93 @@ export class Nuvem extends DurableObject {
   }
 
   // ---------- Entrada única dos pedidos ----------
-  async pedido({ acao, corpo, filtros = [], count, id, contados = 1 }) {
+  // quem: só vem quando não é a senha. Aí é o banco que confere o token e os papéis.
+  async pedido({ acao, corpo, filtros = [], count, id, contados = 1, exige, quem }) {
     this.contar(contados);
     try {
-      return { ok: true, dados: await this[`_${acao}`]({ corpo, filtros, count, id }) };
+      const permissoes = quem ? await this.permissoesDe(quem) : TUDO;
+      if (exige && !pode(permissoes, exige)) throw new ErroPedido(401, 'Unauthorized');
+      return { ok: true, dados: await this[`_${acao}`]({ corpo, filtros, count, id, permissoes, quem }) };
     } catch (e) {
       if (e instanceof ErroPedido) return { ok: false, status: e.status, mensagem: e.message };
       throw e;
     }
   }
+
+  _nada() { return null; }
+
+  // ---------- Pessoas, papéis e tokens ----------
+  acessos() { return this.carregar('auth', 0, 0)[0]?.[1] ?? { papeis: [], pessoas: [] }; }
+  _papeis() { const l = this.acessos().papeis; return [...l, ...PAPEIS.filter((p) => !l.some((x) => x.name === p.name))].sort((a, b) => a.name.localeCompare(b.name)); }
+  async comTokens() { const certa = await hashDaSenha(this.env); return (this.fichas ??= await Promise.all(this.acessos().pessoas.map((p) => comToken(certa, p)))); }
+  async _pessoas() { return (await this.comTokens()).map(({ _id, name, accessToken, roles, notes }) => ({ _id, name, accessToken, roles, notes })); }
+  async pessoaDe(token) { return token ? (await this.comTokens()).find((p) => (token.includes('-') ? p.accessToken.slice(-16) === token.slice(-16) : p.resumo === token)) ?? null : null; }
+  async permissoesDe({ token, padrao = [] }) {
+    const p = await this.pessoaDe(token); if (token && !p) return []; // token apagado não ganha nem o acesso padrão
+    const papeis = this._papeis(); return [...new Set([...(p?.roles ?? []), ...padrao])].map((n) => papeis.find((x) => x.name === n)?.permissions).filter(Boolean);
+  }
+  async _ficha({ quem, permissoes }) {
+    const p = await this.pessoaDe(quem?.token);
+    return { config: this._lerConfig(), permissoes, ...(p ? { accessToken: p.accessToken, sub: p.name, permissionGroups: permissoes } : {}) };
+  }
+  async guardarAcessos(novo) {
+    if (JSON.stringify(novo).length > 200_000 || novo.pessoas.length > 100 || novo.papeis.length > 100) throw new ErroPedido(413, 'Pessoas ou papéis demais.');
+    this.gravar('auth', 0, novo); this.fichas = null;
+    // Quem perdeu o acesso para de receber na hora
+    for (const ws of this.ctx.getWebSockets()) { const a = ws.deserializeAttachment(); if (a?.token && !pode(await this.permissoesDe({ token: a.token, padrao: papeisPadrao(this.env) }), 'api:*:read')) ws.close(4001, 'token'); }
+  }
+  async gravarAcesso(onde, corpo, id, campos) {
+    const atual = this.acessos(), name = String(corpo?.name ?? '').trim().slice(0, 60), _id = id === 'novo' ? novoId(Date.now()) : String(corpo?._id ?? '');
+    if (!name) throw new ErroPedido(400, 'A name is required'); if (!/^[0-9a-f]{24}$/.test(_id)) throw new ErroPedido(400, 'Missing _id for update');
+    const antes = atual[onde].find((x) => x._id === _id), novo = { _id, name, ...campos(corpo), notes: String(corpo.notes ?? antes?.notes ?? '').slice(0, 500), created_at: antes?.created_at ?? new Date().toISOString() };
+    await this.guardarAcessos({ ...atual, [onde]: [...atual[onde].filter((x) => x._id !== _id), novo] });
+    return novo;
+  }
+  async apagarAcesso(onde, id) { const atual = this.acessos(), l = atual[onde].filter((x) => x._id !== id); if (l.length !== atual[onde].length) await this.guardarAcessos({ ...atual, [onde]: l }); return {}; }
+  _gravarPessoa({ corpo, id }) { return this.gravarAcesso('pessoas', corpo, id, (c) => ({ roles: palavras(c.roles) })); }
+  _gravarPapel({ corpo, id }) { return this.gravarAcesso('papeis', corpo, id, (c) => ({ permissions: palavras(c.permissions) })); }
+  _apagarPessoa({ id }) { return this.apagarAcesso('pessoas', id); }
+  _apagarPapel({ id }) { return this.apagarAcesso('papeis', id); }
+
+  // ---------- Limpeza (página Admin): apaga o que o filtro pegar, um dia por vez ----------
+  _apagarRegistros({ corpo: { tipo, tudo }, filtros, id }) {
+    const agora = Date.now(), campos = tipo === 'sgv' ? ['date', 'dateString', 'sysTime'] : ['created_at'];
+    if (!tudo && !id && !filtros.some((f) => campos.includes(f.campo) && /^\$(lt|gt)e?$/.test(f.op))) throw new ErroPedido(400, 'Diga o período que quer apagar.');
+    const { de, ate } = tudo || (id && tipo !== 'sgv') ? { de: 0, ate: agora + 10 * DIA } : id ? { de: parseInt(id.slice(0, 12), 16), ate: parseInt(id.slice(0, 12), 16) } : janela(filtros, campos, 0, agora, 3650 * DIA);
+    const dias = this.sql('SELECT dia FROM bloco WHERE tipo = ? AND dia >= ? AND dia <= ?', tipo, Math.max(0, diaDe(de)), Math.min(1e6, diaDe(ate))); let n = 0;
+    try {
+      this.ctx.storage.transactionSync(() => {
+        for (const { dia } of dias) {
+          const b = JSON.parse(this.sql('SELECT dados FROM bloco WHERE tipo = ? AND dia = ?', tipo, dia)[0].dados), antes = tipo === 'sgv' ? b.e : b;
+          const fica = tudo ? [] : antes.filter((l) => !passa(tipo === 'sgv' ? abrirEntrada(dia, b, l) : l, filtros));
+          if (fica.length === antes.length) continue;
+          n += antes.length - fica.length;
+          if (fica.length) this.sql('UPDATE bloco SET dados = ? WHERE tipo = ? AND dia = ?', JSON.stringify(tipo === 'sgv' ? { ...b, e: fica } : fica), tipo, dia); else this.sql('DELETE FROM bloco WHERE tipo = ? AND dia = ?', tipo, dia);
+        }
+      });
+    } finally { this.blocos.clear(); this.desde.clear(); } // relê do banco no próximo pedido
+    if (n) this.avisar({ tipo: 'config' }); // as páginas abertas recarregam tudo
+    return { n, deletedCount: n, ok: 1 };
+  }
+
+  // ---------- Alimentos (editor da página oficial) ----------
+  _alimentos({ corpo } = {}) {
+    const l = this.carregar('food', 0, 0)[0]?.[1] ?? [];
+    if (corpo?.quais === 'regular') return l.filter((f) => f.type === 'food');
+    if (corpo?.quais === 'quickpicks') return l.filter((f) => f.type === 'quickpick' && String(f.hidden) !== 'true').sort((a, b) => (Number(a.position) || 0) - (Number(b.position) || 0));
+    return l;
+  }
+  _gravarAlimentos({ corpo }) {
+    const lista = [...this._alimentos()], saida = [];
+    for (const o of [].concat(corpo ?? [])) {
+      if (!o || typeof o !== 'object') throw new ErroPedido(400, 'Alimento em formato inválido.');
+      const novo = { ...o, _id: /^[0-9a-f]{24}$/.test(o._id ?? '') ? o._id : novoId(Date.now()), created_at: o.created_at ?? new Date().toISOString() }, i = lista.findIndex((f) => f._id === novo._id);
+      if (i >= 0) lista[i] = novo; else lista.push(novo); saida.push(novo);
+    }
+    if (JSON.stringify(lista).length > 1_000_000) throw new ErroPedido(413, 'Alimentos demais.');
+    this.gravar('food', 0, lista); return saida;
+  }
+  _apagarAlimento({ id }) { const l = this._alimentos(), fica = l.filter((f) => f._id !== id); if (fica.length !== l.length) this.gravar('food', 0, fica); return {}; }
 
   _cota() {
     const dias = this.sql('SELECT dia, w, r, p FROM uso ORDER BY dia DESC LIMIT 8').filter((d) => d.dia !== this.uso.dia);
@@ -134,9 +212,9 @@ export class Nuvem extends DurableObject {
   }
 
   // ---------- Glicemias ----------
-  _lerGlicemias({ filtros, count = 10 }) {
-    const agora = Date.now();
-    const { de, ate } = janela(filtros, ['date', 'dateString', 'sysTime'], 4 * DIA, agora);
+  _lerGlicemias({ filtros, count = 10, id }) {
+    const agora = Date.now(), doId = id ? parseInt(id.slice(0, 12), 16) : 0; // o número da glicemia traz o horário dela
+    const { de, ate } = id ? { de: doId, ate: Math.min(doId, agora + DIA) } : janela(filtros, ['date', 'dateString', 'sysTime'], 4 * DIA, agora);
     const max = Math.min(count, MAX_ITENS), saida = [];
     // Vai voltando de 30 em 30 dias e para assim que juntar o que foi pedido.
     const primeiro = this.sql("SELECT MIN(dia) d FROM bloco WHERE tipo = 'sgv'")[0]?.d ?? Infinity;
@@ -173,7 +251,7 @@ export class Nuvem extends DurableObject {
   // ---------- Tratamentos ----------
   _lerTratamentos({ filtros, count = 1000 }) {
     const porId = filtros.some((f) => f.campo === '_id' || f.campo === 'uuid' || f.campo === 'identifier');
-    const { de, ate } = porId ? { de: 0, ate: Date.now() + 2 * DIA } : janela(filtros, ['created_at', 'timestamp', 'date', 'mills'], 4 * DIA, Date.now());
+    const { de, ate } = porId ? { de: 0, ate: Date.now() + 2 * DIA } : janela(filtros, ['created_at', 'timestamp', 'date', 'mills'], 4 * DIA, Date.now(), 3650 * DIA);
     const max = Math.min(count, MAX_ITENS), saida = [];
     for (const [, lista] of this.carregar('trat', Math.max(diaDe(de), 0) || 0, diaDe(ate))) {
       for (let i = lista.length - 1; i >= 0 && saida.length < max; i--) if (passa(lista[i], filtros)) saida.push(lista[i]);
@@ -268,6 +346,12 @@ export class Nuvem extends DurableObject {
     if (l.length !== antes.length) { this.gravar('perfil', 0, l); this.avisar({ tipo: 'perfil' }); }
     return { n: antes.length - l.length, ok: 1 };
   }
+  _podarPerfis({ count }) {
+    if (!(Number.isInteger(count) && count >= 10 && count <= 10000)) throw new ErroPedido(400, 'Diga quantos perfis manter, de 10 a 10000.');
+    const antes = this.perfis(), l = this._lerPerfil({ count }), n = antes.length - l.length;
+    if (n > 0) { this.gravar('perfil', 0, l); this.avisar({ tipo: 'perfil' }); }
+    return { n, deletedCount: n, ok: 1 };
+  }
   _gravarPerfil({ corpo }) {
     const atuais = [...this.perfis()], saida = [];
     for (const o of [].concat(corpo ?? [])) {
@@ -285,40 +369,45 @@ export class Nuvem extends DurableObject {
   }
 
   // ---------- Ajustes da página ----------
-  _lerConfig() { return { ...CONFIG_PADRAO, ...this.carregar('config', 0, 0)[0]?.[1] }; }
+  // Sem nada salvo na página, valem as variáveis (BG_TARGET_BOTTOM, BG_TARGET_TOP, CUSTOM_TITLE).
+  _lerConfig() { const salvo = this.carregar('config', 0, 0)[0]?.[1]; return { ...configInicial(this.env), ...(salvo ? { ...salvo, salva: true } : {}) }; }
   _gravarConfig({ corpo }) {
     const nome = String(corpo?.nome ?? '').trim().slice(0, 30), baixa = Number(corpo?.baixa), alta = Number(corpo?.alta);
     if (!(baixa >= 60 && baixa <= 100) || !(alta >= 120 && alta <= 250)) throw new ErroPedido(400, 'Use de 60 a 100 no limite de baixo e de 120 a 250 no de cima.');
     const novo = { nome, baixa: Math.round(baixa), alta: Math.round(alta) };
     this.gravar('config', 0, novo);
     this.avisar({ tipo: 'config' });
-    return novo;
+    return { ...novo, salva: true };
   }
 
   // ---------- Relatório: as contas ficam aqui, a página recebe só o resumo ----------
+  // Um dia por vez, direto do banco, sem encher a memória: um relatório longo não pode pesar.
+  *porDia(tipo, de, ate) {
+    const c = this.ctx.storage.sql.exec('SELECT dia, dados FROM bloco WHERE tipo = ? AND dia >= ? AND dia <= ? ORDER BY dia', tipo, de, ate);
+    for (const l of c) yield [l.dia, JSON.parse(l.dados)];
+    this.uso.r += c.rowsRead;
+  }
+
   _relatorio({ corpo }) {
-    const dias = [1, 7, 14, 30, 90].includes(corpo.dias) ? corpo.dias : 14, fuso = Math.max(-840, Math.min(840, corpo.fuso || 0));
-    const ate = Date.now(), local = fuso * 60_000;
+    const agora = Date.now(), fuso = Math.max(-840, Math.min(840, corpo.fuso || 0)), local = fuso * 60_000, faixa = this._lerConfig();
+    let dias = [1, 7, 14, 30, 90].includes(corpo.dias) ? corpo.dias : 14, ate = agora;
     // 24 h corridas, ou dias inteiros contando hoje, a partir da meia-noite de quem está vendo
-    const de = dias === 1 ? ate - DIA : (diaDe(ate + local) - dias + 1) * DIA - local;
-    const r = calcular({
-      blocos: this.carregar('sgv', diaDe(de), diaDe(ate)), tratamentos: this.carregar('trat', diaDe(de), diaDe(ate)).flatMap(([, l]) => l),
-      de, ate, fuso, faixa: this._lerConfig(),
-    });
-    this.esquecerAntigos();
-    return { ...r, periodo: dias };
+    let de = dias === 1 ? ate - DIA : (diaDe(ate + local) - dias + 1) * DIA - local;
+    if (corpo.de || corpo.ate) { // datas escolhidas pela pessoa
+      const [a, b] = [corpo.de, corpo.ate].map((d) => (/^\d{4}-\d\d-\d\d$/.test(d ?? '') ? Date.parse(d + 'T00:00:00Z') / DIA : NaN));
+      if (!(a <= b)) throw new ErroPedido(400, 'Confira as datas: a primeira precisa vir antes da última.');
+      if (b - a >= 90) throw new ErroPedido(400, 'Escolha no máximo 90 dias.');
+      if (a * DIA - local > agora) throw new ErroPedido(400, 'A primeira data ainda não chegou.');
+      dias = b - a + 1; de = a * DIA - local; ate = Math.min(agora, (b + 1) * DIA - local - 1);
+    }
+    const blocos = (x, y) => this.porDia('sgv', diaDe(x), diaDe(y)), antes = de - dias * DIA, listas = this.porDia('trat', diaDe(de), diaDe(ate));
+    const r = calcular({ blocos: blocos(de, ate), tratamentos: (function* () { for (const [, l] of listas) yield* l; })(), de, ate, fuso, faixa });
+    return { ...r, periodo: dias, anterior: resumoDe({ blocos: blocos(antes, de - 1), de: antes, ate: de - 1, faixa }) };
   }
 
   // ---------- Página oficial do Nightscout ----------
-  _ajustesOficiais() {
-    const tipos = { 'Site Change': 'cage', 'Sensor Change': 'sage', 'Sensor Start': 'sage', 'Insulin Change': 'iage', 'Pump Battery Change': 'bage' }, trocas = new Set(), hoje = diaDe(Date.now());
-    for (const [, lista] of this.carregar('trat', hoje - 62, hoje + 1)) for (const t of lista) if (tipos[t.eventType]) trocas.add(tipos[t.eventType]);
-    this.esquecerAntigos();
-    return { config: this._lerConfig(), temPerfil: this.perfis().some((p) => p.store && Object.keys(p.store).length > 0), trocas: [...trocas] };
-  }
-
   // Tudo de que a página oficial precisa, em um pedido só.
-  _completo() {
+  _completo({ permissoes }) {
     const agora = Date.now(), sgvs = [], mbgs = [], cals = [];
     for (const [dia, b] of this.carregar('sgv', diaDe(agora) - 2, diaDe(agora) + 1).reverse()) {
       for (const l of b.e) {
@@ -339,13 +428,13 @@ export class Nuvem extends DurableObject {
       }
     }
     const bytes = this.ctx.storage.sql.databaseSize, config = this._lerConfig();
-    const r = { sgvs, mbgs, cals, treatments: treatments.reverse(), profiles: this._lerPerfil({ count: 1 }), devicestatus: this._lerStatus({ filtros: [], count: 60 }).reverse(), dbstats: { dataSize: bytes, indexSize: 0 }, limites: limitesDe(config) };
+    const r = { sgvs, mbgs, cals, treatments: treatments.reverse(), profiles: this._lerPerfil({ count: 1 }), devicestatus: this._lerStatus({ filtros: [], count: 60 }).reverse(), dbstats: { dataSize: bytes, indexSize: 0 }, limites: limitesDe(this.env, config), pode: resumoDoAcesso(permissoes) };
     this.esquecerAntigos();
     return r;
   }
 
   // ---------- Resumos ----------
-  _painel() {
+  _painel({ permissoes }) {
     const agora = Date.now(), glicemias = [];
     for (const [dia, b] of this.carregar('sgv', diaDe(agora) - 1, diaDe(agora) + 1)) {
       for (const l of b.e) if (!l[4] && dia * DIA + l[0] > agora - DIA) { const o = abrirEntrada(dia, b, l); glicemias.push([o.date, o.sgv, o.direction]); }
@@ -355,6 +444,7 @@ export class Nuvem extends DurableObject {
     return {
       glicemias, bateria: celular ? celular.uploaderBattery ?? celular.uploader.battery : null,
       tratamentos: this._lerTratamentos({ filtros: [], count: 200 }).filter((t) => Date.parse(t.created_at) > agora - DIA),
+      pode: { anotar: pode(permissoes, 'api:treatments:create'), apagar: pode(permissoes, 'api:treatments:delete'), ajustar: pode(permissoes, 'nuvem:config:update') },
       config: this._lerConfig(), cota: this.cota(), diasAnteriores: this._cota().diasAnteriores,
     };
   }
@@ -400,9 +490,10 @@ export class Nuvem extends DurableObject {
   async webSocketMessage(ws, texto) {
     this.contar(1 / 20);
     if (ws.deserializeAttachment()?.ok) return;
-    let senha; try { senha = JSON.parse(texto).senha; } catch { /* formato errado */ }
-    if (this.env.API_SECRET && iguais(senha, await sha1(this.env.API_SECRET))) {
-      ws.serializeAttachment({ ok: true });
+    let m = {}; try { m = JSON.parse(texto) ?? {}; } catch { /* formato errado */ }
+    const certa = await hashDaSenha(this.env), quem = certa ? await identificar(certa, { segredo: String(m.senha ?? ''), token: String(m.token ?? '') }) : { errado: true };
+    if (!quem.errado && (quem.admin || pode(await this.permissoesDe({ token: quem.token, padrao: papeisPadrao(this.env) }), 'api:*:read'))) {
+      ws.serializeAttachment({ ok: true, ...(quem.token ? { token: quem.token } : {}) });
       ws.send(JSON.stringify({ tipo: 'conectado', cota: this.cota() }));
     } else ws.close(4001, 'senha');
   }
@@ -417,6 +508,9 @@ export class Nuvem extends DurableObject {
     }
   }
 }
+
+// Lista de papéis ou permissões: a página Admin manda uma lista; quem usa a API pode mandar um texto.
+const palavras = (v) => [...new Set((Array.isArray(v) ? v : String(v ?? '').split(/[;,\s]+/)).map((x) => String(x).trim().slice(0, 80)).filter(Boolean))].slice(0, 50);
 
 // Regras do Nightscout para o formulário de tratamentos: horário do evento e carboidrato de pré-bolus.
 function prepararTratamento(o) {

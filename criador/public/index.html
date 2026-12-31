@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Criar Nightscout grátis | Tecnologias no Diabetes</title>
+<link rel="icon" href="/favicon.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="stylesheet" href="/criador.css">
+</head>
+<body>
+<header><div class="largura"><a class="marca" href="https://tecnologiasnodiabetes.com.br"><img src="/logo.webp" alt="" width="38" height="38"><span><strong>Tecnologias</strong><small>no Diabetes</small></span></a><span class="selo">Em teste</span></div></header>
+<main class="largura">
+  <ol class="passos" id="passos" aria-label="Etapas"><li>Entrar</li><li>Escolher</li><li>Pronto</li></ol>
+  <p id="erro" class="cartao erro" role="alert" hidden></p>
+
+  <section id="t-inicio" class="tela">
+    <div class="heroi"><h1>Crie seu Nightscout grátis</h1><p>Um endereço só seu, para acompanhar a glicemia de qualquer lugar. Sem cartão de crédito.</p></div>
+    <div class="cartao">
+      <h2>Você já tem conta na Cloudflare?</h2>
+      <p>A Cloudflare é a empresa que guarda o seu Nightscout. A conta é gratuita e fica no seu nome.</p>
+      <a class="botao" id="entrar" href="/api/entrar">Já tenho conta: entrar</a>
+      <details><summary>Ainda não tenho conta</summary>
+        <ol class="lista"><li>Toque no botão abaixo e crie a conta com o seu e-mail ou com o Google.</li><li>Abra o e-mail que a Cloudflare mandar e toque no link para confirmar.</li><li>Não escolha nenhum plano pago e não coloque cartão.</li><li>Volte a esta página e toque em "Já tenho conta: entrar".</li></ol>
+        <a class="botao leve" href="https://dash.cloudflare.com/sign-up" target="_blank" rel="noopener">Criar conta na Cloudflare</a>
+      </details>
+    </div>
+    <div class="cartao">
+      <h2>O que vai acontecer</h2>
+      <ul class="lista"><li>A Cloudflare vai perguntar se você autoriza. O pedido é só para instalar o programa na sua conta.</li><li>As glicemias ficam na sua conta. O Tecnologias no Diabetes não tem acesso a elas.</li><li>Não vemos a senha da sua conta nem a do Nightscout. A autorização é apagada no fim.</li></ul>
+      <p class="nota">Já usa este Nightscout e quer atualizar ou trocar a senha? O caminho é o mesmo: entre com a Cloudflare.</p>
+    </div>
+  </section>
+
+  <section id="t-escolher" class="tela" hidden>
+    <div class="cartao" id="caixa-conta" hidden><label for="conta">Conta da Cloudflare</label><select id="conta"></select></div>
+    <div class="cartao" id="existentes" hidden><h2>Você já tem um Nightscout aqui</h2><div id="lista-existentes"></div><button type="button" class="leve" id="mostrar-novo">Criar outro, para outra pessoa</button><p class="nota">Dois Nightscouts na mesma conta dividem o limite gratuito do dia.</p></div>
+    <p class="cartao atencao" id="outro-ns" hidden></p>
+    <form class="cartao" id="novo">
+      <h2 id="titulo-form">Dados do Nightscout</h2>
+      <div id="campo-nome">
+        <label for="nome">Nome do endereço</label>
+        <input id="nome" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="30" placeholder="ex.: glico-ana" aria-describedby="previa">
+        <p class="previa" id="previa"></p>
+        <p class="nota">Evite o nome completo. Quem tem só o endereço não vê as glicemias, mas vê o nome.</p>
+      </div>
+      <label for="senha">Senha do Nightscout</label>
+      <div class="linha"><input id="senha" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="64" aria-describedby="dica-senha"><button type="button" class="leve" id="sugerir">Sugerir</button></div>
+      <p class="nota" id="dica-senha">Só letras e números, 12 ou mais. É a senha que você vai colocar no xDrip e nos outros aplicativos. Não use a senha da Cloudflare.</p>
+      <label class="marcar"><input type="checkbox" id="anotei"> Anotei a senha em um lugar seguro</label>
+      <button class="botao" id="criar">Criar meu Nightscout</button>
+      <button type="button" class="leve" id="cancelar" hidden>Voltar</button>
+    </form>
+    <button type="button" class="texto" id="sair">Sair e apagar a autorização</button>
+  </section>
+
+  <section id="t-andamento" class="tela" hidden>
+    <div class="cartao"><h1 id="and-titulo">Criando…</h1><p id="and-texto" role="status"></p><div class="trilho" role="progressbar" aria-valuemin="0" aria-valuemax="100" id="barra"><i></i></div><p class="nota">Deixe esta página aberta até terminar.</p></div>
+  </section>
+
+  <section id="t-pronto" class="tela" hidden>
+    <div class="heroi certo"><h1 id="pronto-titulo">Seu Nightscout está pronto</h1><p id="pronto-texto">Guarde o endereço e a senha. A senha não aparece de novo.</p></div>
+    <div class="cartao">
+      <h2>Endereço</h2><p class="codigo" id="p-endereco"></p>
+      <div id="bloco-senha"><h2>Senha (API Secret)</h2><p class="codigo" id="p-senha"></p></div>
+      <button type="button" class="botao" id="copiar-tudo">Copiar para guardar</button>
+      <a class="botao leve" id="abrir" target="_blank" rel="noopener">Abrir meu Nightscout</a>
+    </div>
+    <div class="cartao" id="ligar">
+      <h2>Agora, ligue o xDrip</h2>
+      <ol class="lista"><li>No celular que está com o sensor, abra o xDrip e vá em <strong>Configurações › Envio para nuvem › Sincronização Nightscout</strong>.</li><li>Ligue o envio e toque em <strong>URL base</strong>.</li><li>Cole o endereço abaixo. Se já houver outro Nightscout, deixe um espaço entre os dois.</li></ol>
+      <p class="codigo" id="p-xdrip"></p><button type="button" class="leve" data-copiar="p-xdrip">Copiar endereço do xDrip</button>
+      <p class="nota">Usa outro aplicativo? Coloque o endereço do Nightscout e, em API Secret, a senha.</p>
+    </div>
+  </section>
+  <p class="nota rodape">Em teste com os administradores do Tecnologias no Diabetes. Por enquanto, não divulgue. Não é um serviço da Cloudflare nem da Nightscout Foundation, e não substitui o aparelho nem o aplicativo do sensor.</p>
+</main>
+<script src="/criador.js" type="module"></script>
+</body>
+</html>

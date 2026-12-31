@@ -1,0 +1,15 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "tnd-criador-teste",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": { "directory": "./public", "binding": "ASSETS", "not_found_handling": "none", "run_worker_first": ["/api/*"] },
+  "vars": {
+    // Identificação pública do criador na Cloudflare (Gerenciar conta › OAuth clients). Não é segredo.
+    "CLIENTE_ID": "4db3917fe5b5c2876c4e6a5143099f62",
+    "ESCOPOS": "workers-scripts.admin"
+  }
+  // O segredo nunca fica aqui: npm run segredo (o comando pergunta o valor; não escreva o segredo nele)
+}

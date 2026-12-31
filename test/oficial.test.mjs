@@ -7,14 +7,13 @@ let s; before(async () => { s = await subir(); }); after(() => s.mf.dispose());
 const agora = Math.floor(Date.now() / MIN) * MIN, iso = (ms) => new Date(ms).toISOString();
 const form = (rota, texto, method = 'POST') => s.mf.dispatchFetch('https://ns.test' + rota, { method, headers: { 'api-secret': HASH, 'content-type': 'application/x-www-form-urlencoded; charset=UTF-8' }, body: texto }).then((r) => r.json());
 
-test('status: limites e nome só para quem tem a senha; insulina ativa só com perfil salvo', async () => {
+test('status: limites e nome só para quem tem a senha', async () => {
   await s.f('/api/nuvem/config', { method: 'PUT', corpo: { nome: 'Ana', baixa: 80, alta: 160 } });
   const sem = (await s.f('/api/v1/status.json', { senha: null })).j, com = (await s.f('/api/v1/status.json?secret=' + HASH, { senha: null })).j;
   assert.equal(sem.settings.customTitle, 'Nightscout'); assert.equal(sem.settings.thresholds.bgTargetTop, 180); assert.equal(sem.runtimeState, 'loaded');
-  assert.equal(com.settings.customTitle, 'Ana'); assert.deepEqual(com.settings.thresholds, { bgHigh: 250, bgTargetTop: 160, bgTargetBottom: 80, bgLow: 54 });
-  assert.ok(!com.settings.enable.includes('iob') && !com.settings.enable.includes('sage')); assert.equal(com.settings.language, 'br');
+  assert.equal(com.settings.customTitle, 'Ana'); assert.deepEqual(com.settings.thresholds, { bgHigh: 280, bgTargetTop: 160, bgTargetBottom: 80, bgLow: 60 });
+  assert.equal(com.settings.language, 'br');
   await s.f('/api/v1/profile/', { method: 'PUT', corpo: { defaultProfile: 'Default', startDate: iso(agora - DIA), store: { Default: { dia: 4 } } } });
-  assert.ok((await s.f('/api/v1/status.json')).j.settings.enable.includes('iob'));
   const js = await (await s.mf.dispatchFetch('https://ns.test/api/v1/status.js?secret=' + HASH)).text();
   assert.match(js, /^this\.serverSettings = \{.*"customTitle":"Ana".*\};$/s);
 });
@@ -46,7 +45,7 @@ test('carga única da página oficial: 48 h, última troca de sensor e poucas le
   const a = await s.cota(), c = (await s.f('/api/nuvem/completo')).j, b = await s.cota();
   assert.ok(c.sgvs.length >= 2879 && c.sgvs.length <= 2881, String(c.sgvs.length)); assert.ok(c.sgvs[0][0] < c.sgvs.at(-1)[0]); assert.equal(c.sgvs.at(-1)[3], 'xDrip');
   assert.deepEqual(c.treatments.filter((t) => /Change/.test(t.eventType)).map((t) => [t.eventType, Math.round((agora - Date.parse(t.created_at)) / DIA)]), [['Site Change', 30], ['Sensor Change', 9]]);
-  assert.deepEqual((await s.f('/api/v1/status.json')).j.settings.enable.filter((x) => /age$/.test(x)).sort(), ['cage', 'sage']);
+  assert.deepEqual(c.pode, { read: true, write: true, write_treatment: true });
   assert.equal(c.profiles.length, 1); assert.equal(c.devicestatus.at(-1).uploaderBattery, 70); assert.equal(c.limites.bgTargetBottom, 80);
   const lidas = b.usado.leituras - a.usado.leituras; console.log('abrir a página oficial:', lidas, 'linhas lidas,', JSON.stringify(c).length, 'bytes'); assert.ok(lidas < 100);
 });
@@ -64,9 +63,15 @@ test('um dia com 5 páginas oficiais abertas não grava nada a mais', async () =
 });
 
 test('a página oficial montada usa a nossa ligação e não chama Google nem Socket.IO', () => {
-  for (const f of ['completo', 'report', 'profile', 'clock/bgclock', 'clock/clock-color', 'clock/clock']) {
+  for (const f of ['completo', 'report', 'profile', 'admin', 'food', 'clock/bgclock', 'clock/clock-color', 'clock/clock']) {
     const h = readFileSync(`public/${f}.html`, 'utf8');
-    assert.match(h, /src="\/oficial\.js"/); assert.doesNotMatch(h, /socket\.io|googleapis|serviceWorker/);
+    assert.match(h, /src="\/oficial\.js"/); assert.ok(h.slice(0, 1000).includes('<meta charset="utf-8">'), f + ': sem o alfabeto, "ê" vira "Ãª"'); assert.doesNotMatch(h, /socket\.io|googleapis|serviceWorker/);
     for (const [, u] of h.matchAll(/(?:src|href)="([^"#]+\.(?:js|css|png|mp3|ico))"/g)) if (!u.startsWith('/api/')) assert.ok(existsSync('public/' + u.replace(/^\//, '')), `${f}: falta ${u}`);
   }
+});
+
+test('tradução: corrige os erros conhecidos e avisa certo antes de apagar', () => {
+  const br = JSON.parse(readFileSync('public/translations/pt_BR.json', 'utf8')), texto = JSON.stringify(br);
+  assert.equal(br['Silence for %1 minutes'], 'Silenciar por %1 minutos'); assert.match(br['Delete old documents from treatments collection?'], /tratamentos/); assert.doesNotMatch(texto, /Silencir|Suq senha|danco de/);
+  for (const k of Object.keys(JSON.parse(readFileSync('scripts/traducao-br.json', 'utf8')))) assert.equal((br[k].match(/%\d/g) ?? []).length, (k.match(/%\d/g) ?? []).length, k);
 });

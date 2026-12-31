@@ -1,4 +1,5 @@
 Página oficial do Nightscout 15.0.9 (https://github.com/nightscout/cgm-remote-monitor), licença AGPL-3.0.
 Copiada por scripts/montar-oficial.mjs. O programa (pasta bundle) não foi alterado.
-Mudou apenas: a ligação com o servidor (oficial.js no lugar do Socket.IO), alguns itens de menu e a retirada das fontes do Google.
+Mudou apenas: a ligação com o servidor (oficial.js no lugar do Socket.IO), alguns endereços de menu, a retirada das fontes do Google e textos da tradução em português.
+No servidor, src/nightscout traz sem alteração a leitura das variáveis e as regras de permissão do Nightscout.
 Este servidor não é o Nightscout oficial nem é mantido pela Nightscout Foundation.

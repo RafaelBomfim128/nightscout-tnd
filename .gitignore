@@ -2,3 +2,11 @@ node_modules/
 .wrangler/
 .dev.vars*
 .env*
+# gerados por npm run empacotar
+criador/public/pacote/
+criador/public/versao.json
+criador/public/*.woff2
+criador/public/logo.webp
+criador/public/favicon.png
+criador/public/apple-touch-icon.png
+.cache/

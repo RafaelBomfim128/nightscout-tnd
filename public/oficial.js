@@ -19,10 +19,11 @@
   Canal.prototype.contar = function (nome, dado) { (this.ouvintes[nome] || []).slice().forEach(function (f) { f(dado); }); };
 
   var dados = new Canal(), alarmes = new Canal(), senha = null, ws = null, tentativas = 0, ultima = null, limites = null, status = [], recarga = null;
+  var acesso = { read: false, write: false, write_treatment: false }, aberta = false; // aberta: já entrou, com senha, com token ou por leitura liberada
 
   function pedir(caminho, opcoes) {
     opcoes = opcoes || {};
-    return fetch(caminho, { method: opcoes.method || 'GET', cache: 'no-store', headers: { 'api-secret': senha, accept: 'application/json', 'content-type': 'application/json' }, body: opcoes.corpo ? JSON.stringify(opcoes.corpo) : undefined })
+    return fetch(caminho, { method: opcoes.method || 'GET', cache: 'no-store', headers: { 'api-secret': senha || '', accept: 'application/json', 'content-type': 'application/json' }, body: opcoes.corpo ? JSON.stringify(opcoes.corpo) : undefined })
       .then(function (r) {
         return r.text().then(function (t) {
           var j = null; try { j = JSON.parse(t); } catch (e) { /* página de erro da Cloudflare */ }
@@ -52,7 +53,7 @@
 
   function carregar(parcial) {
     return pedir('/api/nuvem/completo').then(function (c) {
-      limites = c.limites; status = c.devicestatus.map(comMills);
+      limites = c.limites; acesso = c.pode; status = c.devicestatus.map(comMills);
       var sgvs = c.sgvs.map(glicemia);
       ultima = sgvs[sgvs.length - 1] || null;
       dados.contar('dataUpdate', { delta: false, lastUpdated: Date.now(), sgvs: sgvs, mbgs: c.mbgs, cals: c.cals, treatments: c.treatments.map(function (t) { return posicionar(t, sgvs); }), profiles: c.profiles, devicestatus: status, dbstats: c.dbstats });
@@ -83,9 +84,9 @@
     };
   }
   // Espera cada vez mais, para uma falha não gastar a cota de pedidos.
-  function depois() { setTimeout(function () { if (!ws && senha && !document.hidden) carregar().catch(depois); }, Math.min(15, Math.pow(2, tentativas++)) * MIN); }
+  function depois() { setTimeout(function () { if (!ws && aberta && !document.hidden) carregar().catch(depois); }, Math.min(15, Math.pow(2, tentativas++)) * MIN); }
   setInterval(function () { if (ws && ws.readyState === 1) ws.send('ping'); }, 50000);
-  document.addEventListener('visibilitychange', function () { if (!document.hidden && senha && !ws) { tentativas = 0; carregar().catch(depois); } });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && aberta && !ws) { tentativas = 0; carregar().catch(depois); } });
 
   // ---------- Alarmes de alta e baixa, com as mesmas regras do Nightscout ----------
   // No oficial, quem decide é o servidor. Aqui é a própria página: só tocam com ela aberta.
@@ -96,7 +97,7 @@
     if (nivel === 2) silenciar(1, tempo);
   }
   function avaliar() {
-    if (!ultima || !limites || !senha) return;
+    if (!ultima || !limites || !aberta) return;
     var v = ultima.mgdl, nivel = 0, titulo, evento;
     if (v > 39 && Date.now() - ultima.mills < 10 * MIN) {
       if (v > limites.bgHigh) { nivel = 2; titulo = 'Urgente: muito alta'; evento = 'high'; } else if (v > limites.bgTargetTop) { nivel = 1; titulo = 'Aviso: alta'; evento = 'high'; }
@@ -125,10 +126,10 @@
 
   dados.emit = function (nome, m, f) {
     if (nome === 'authorize') {
-      senha = m && m.secret;
-      if (!senha) { if (f) f({ read: false, write: false, write_treatment: false }); return; }
-      carregar().then(function () { if (f) f({ read: true, write: true, write_treatment: true }); }, function (e) {
-        if (e.message === 'senha') { senha = null; if (f) f({ read: false, write: false, write_treatment: false }); } else if (e.message !== 'cota') { console.error(e); depois(); }
+      // Vem a senha guardada ou a ficha de quem abriu com ?token=. O servidor diz o que cada um pode.
+      senha = m && (m.secret || m.token) || null; aberta = true;
+      carregar().then(function () { if (f) f(acesso); }, function (e) {
+        if (e.message === 'senha') { senha = null; aberta = false; if (f) f({ read: false, write: false, write_treatment: false }); } else if (e.message !== 'cota') { console.error(e); depois(); }
       });
     } else if (nome === 'loadRetro') { dados.contar('retroUpdate', { devicestatus: status }); if (f) f({ result: 'success' });
     } else if (m && m.collection !== 'treatments') { if (f) f({ result: 'Not permitted' });

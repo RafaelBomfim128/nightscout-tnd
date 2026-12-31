@@ -66,25 +66,44 @@ export function descrever(t) {
   return p.join(', ') || String(t.eventType || '');
 }
 
-export function graficoPadrao(caixa, porHora, faixa) {
-  const H = 250, chao = H - 24, val = porHora.map((p, h) => p && { h, p }).filter(Boolean), { L, svg } = base(caixa, H, 'Padrão do dia: faixa de valores por hora'), topo = Math.max(260, ...val.map((x) => x.p[4] + 15));
-  const X = (h) => 42 + (h / 23) * (L - 54), Y = (v) => chao - ((Math.max(v, 40) - 40) / (topo - 40)) * (chao - 8);
+// Padrão do dia: linha do meio, metade central e 90% das leituras, de meia em meia hora. A última ponta repete a primeira.
+export function graficoPadrao(caixa, curva, faixa) {
+  const H = Number(caixa.dataset.altura) || 250, chao = H - 24, val = [...curva, curva[0]].map((p, k) => p && { k, p }).filter(Boolean), { L, svg } = base(caixa, H, 'Padrão do dia: faixa de valores em cada horário'), topo = Math.max(260, ...val.map((x) => x.p[4] + 15));
+  const X = (k) => 42 + (k / 48) * (L - 54), Y = (v) => chao - ((Math.max(v, 40) - 40) / (topo - 40)) * (chao - 8), n1 = (n) => n.toFixed(1), relogio = (k) => `${Math.floor(k / 2) % 24}h${k % 2 ? '30' : ''}`;
   eixoY(svg, Y, L, topo, faixa);
-  const grupos = []; for (const x of val) { const g = grupos.at(-1); if (g && g.at(-1).h === x.h - 1) g.push(x); else grupos.push([x]); }
-  for (const g of grupos) {
-    const area = (a, b) => 'M' + [...g.map((x) => `${X(x.h)},${Y(x.p[b])}`), ...g.toReversed().map((x) => `${X(x.h)},${Y(x.p[a])}`)].join('L') + 'Z';
-    svg.append(S('path', { d: area(0, 4), fill: 'var(--brand)', opacity: .14 }), S('path', { d: area(1, 3), fill: 'var(--brand)', opacity: .26 }), S('path', { d: 'M' + g.map((x) => `${X(x.h)},${Y(x.p[2])}`).join('L'), fill: 'none', stroke: 'var(--brand)', 'stroke-width': 2.5, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+  const grupos = []; for (const x of val) { const u = grupos.at(-1); if (u && u.at(-1).k === x.k - 1) u.push(x); else grupos.push([x]); }
+  for (const u of grupos) {
+    const linha = (q, l = u) => l.map((x) => `${n1(X(x.k))},${n1(Y(x.p[q]))}`).join('L'), area = (a, b) => `M${linha(b)}L${linha(a, u.toReversed())}Z`;
+    svg.append(S('path', { d: area(0, 4), fill: 'var(--brand)', opacity: .16 }), S('path', { d: area(1, 3), fill: 'var(--brand)', opacity: .3 }), S('path', { d: 'M' + linha(2), fill: 'none', stroke: 'var(--brand)', 'stroke-width': 2.5, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
   }
-  for (const h of [0, 6, 12, 18, 23]) svg.append(S('text', { x: X(h), y: H - 4, 'text-anchor': h === 0 ? 'start' : h === 23 ? 'end' : 'middle' }, `${h}h`));
-  interagir(caixa, svg, val.map((x) => X(x.h)), (i) => { const { h, p } = val[i]; return [`Valor do meio: ${p[2]}`, `${h}h às ${h + 1}h\nMetade das leituras: ${p[1]} a ${p[3]}\nQuase todas: ${p[0]} a ${p[4]}`]; }, chao);
+  for (const h of [0, 6, 12, 18, 24]) svg.append(S('text', { x: X(h * 2), y: H - 4, 'text-anchor': h === 0 ? 'start' : h === 24 ? 'end' : 'middle' }, `${h}h`));
+  interagir(caixa, svg, val.map((x) => X(x.k)), (j) => { const { k, p } = val[j]; return [`Valor do meio: ${p[2]}`, `Por volta de ${relogio(k)}\nMetade das leituras: ${p[1]} a ${p[3]}\n9 de cada 10: ${p[0]} a ${p[4]}`]; }, chao);
 }
+
+// Um dia, da meia-noite à meia-noite. Pequeno: só o desenho. Grande: horários, anotações e valores ao tocar.
+export function graficoDia(caixa, dia, passo, faixa, grande) {
+  const H = grande ? 270 : Number(caixa.dataset.altura) || 74, chao = grande ? H - 40 : H - 4, esq = grande ? 42 : 2, { L, svg } = base(caixa, H, `Glicemias de ${dia.data.split('-').reverse().join('/')}`), pts = dia.linha.map((v, k) => [k * passo, v]).filter((p) => p[1]), topo = Math.max(260, dia.max + 15);
+  const X = (m) => esq + (m / 1440) * (L - esq - (grande ? 10 : 2)), Y = (v) => chao - ((Math.max(v, 40) - 40) / (topo - 40)) * (chao - (grande ? 8 : 3)), n1 = (n) => n.toFixed(1);
+  if (grande) eixoY(svg, Y, L, topo, faixa); else svg.append(S('rect', { x: X(0), width: X(1440) - X(0), y: Y(faixa.alta), height: Y(faixa.baixa) - Y(faixa.alta), fill: 'var(--alvo-soft)' }));
+  const grupos = []; for (const p of pts) { const u = grupos.at(-1); if (u && p[0] - u.at(-1)[0] <= 30) u.push(p); else grupos.push([p]); }
+  for (const u of grupos) {
+    // Pinta só o pedaço que passou do limite
+    for (const [lim, corta, cor] of [[faixa.alta, Math.max, 'var(--alta)'], [faixa.baixa, Math.min, 'var(--baixa)']]) if (u.some((p) => corta(p[1], lim) !== lim)) svg.append(S('path', { d: `M${n1(X(u[0][0]))},${n1(Y(lim))}L${u.map((p) => `${n1(X(p[0]))},${n1(Y(corta(p[1], lim)))}`).join('L')}L${n1(X(u.at(-1)[0]))},${n1(Y(lim))}Z`, fill: cor, opacity: .75 }));
+    svg.append(S('path', { d: 'M' + u.map((p) => `${n1(X(p[0]))},${n1(Y(p[1]))}`).join('L') + (u.length === 1 ? 'h1' : ''), fill: 'none', stroke: 'var(--ink)', 'stroke-width': grande ? 2 : 1.4, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+  }
+  if (!grande) return;
+  for (const h of [0, 6, 12, 18, 24]) svg.append(S('text', { x: X(h * 60), y: H - 4, 'text-anchor': h === 0 ? 'start' : h === 24 ? 'end' : 'middle' }, `${h}h`));
+  for (const [m, c, u] of dia.notas) svg.append(S('circle', { cx: X(m), cy: chao + 11, r: 8, fill: 'var(--brand)' }), S('text', { x: X(m), y: chao + 15, 'text-anchor': 'middle', style: 'fill:var(--on);font-weight:700;font-size:11px' }, c && u ? '+' : c ? 'C' : 'I'));
+  interagir(caixa, svg, pts.map((p) => X(p[0])), (j) => { const [m, v] = pts[j]; return [`${v} mg/dL`, [relogioDe(m), ...dia.notas.filter((x) => Math.abs(x[0] - m) <= Math.max(5, passo)).map((x) => descrever({ carbs: x[1], insulin: x[2] }))].join('\n')]; }, chao);
+}
+export const relogioDe = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 
 const juntar = (f) => ({ baixa: f[0] + f[1], alvo: f[2], alta: f[3] + f[4] });
 export const daLinha = (d) => juntar([d.muitoBaixo, d.baixo, d.alvo, d.alto, d.muitoAlto]);
 
 // Colunas de 100%: baixa embaixo, na faixa no meio, alta em cima.
 export function colunas(caixa, itens, rotulo) {
-  const H = 190, chao = H - 22, { L, svg } = base(caixa, H, rotulo), passo = (L - 40) / itens.length, larg = Math.min(24, Math.max(2, passo - (passo > 6 ? 3 : 1))), xs = [];
+  const H = Number(caixa.dataset.altura) || 190, chao = H - 22, { L, svg } = base(caixa, H, rotulo), passo = (L - 40) / itens.length, larg = Math.min(24, Math.max(2, passo - (passo > 6 ? 3 : 1))), xs = [];
   for (const v of [0, 50, 100]) { const y = chao - (v / 100) * (chao - 8); svg.append(S('line', { class: 'fio', x1: 36, x2: L, y1: y, y2: y }), S('text', { x: 0, y: y + 4 }, v + '%')); }
   const cada = Math.ceil(itens.length / (L > 520 ? 12 : 6));
   itens.forEach((it, i) => {
@@ -100,6 +119,9 @@ export function barraPartida(p, fina = false) {
   return criar('div', { class: 'partida' + (fina ? ' fina' : ''), role: 'img', 'aria-label': Object.keys(nomes).map((k) => `${nomes[k]}: ${num(p[k])}%`).join(', ') },
     ...Object.keys(nomes).filter((k) => p[k] > 0).map((k) => { const i = criar('i', { vars: { '--c': COR[k], '--t': TINTA[k] }, title: `${nomes[k]}: ${num(p[k])}%` }); i.style.flex = `${p[k]} 1 0`; if (!fina && p[k] >= 14) i.textContent = Math.round(p[k]) + '%'; return i; }));
 }
+// Título da aba do navegador, como no Nightscout: "187 +7 ↗". O sinal invisível no fim impede que a seta vire figurinha.
+const SETA = { DoubleUp: '⇈', SingleUp: '↑', FortyFiveUp: '↗', Flat: '→', FortyFiveDown: '↘', SingleDown: '↓', DoubleDown: '⇊' };
+export const tituloDaAba = (valor, dif, tendencia) => [valor, dif === null ? '' : dif < 0 ? dif : '+' + dif, SETA[tendencia] ? SETA[tendencia] + '\uFE0E' : ''].filter((x) => x !== '').join(' ');
 export const legenda = () => [['baixa', 'Baixa'], ['alvo', 'Na faixa'], ['alta', 'Alta']].map(([k, t]) => criar('span', { vars: { '--c': COR[k] }, textContent: t }));
 
 export function mapaSemana(mapa, faixa) {

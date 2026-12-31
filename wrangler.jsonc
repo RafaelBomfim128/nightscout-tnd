@@ -19,7 +19,9 @@
     // "sim" deixa qualquer pessoa com o link ver as glicemias sem senha.
     "LEITURA_PUBLICA": "nao",
     // "sim" finge que a cota acabou, só para ver o aviso.
-    "SIMULAR_COTA": "nao"
+    "SIMULAR_COTA": "nao",
+    // De onde vêm as atualizações. O criador preenche sozinho o dele.
+    "CRIADOR": "https://tnd-criador-teste.tnd-nuvem.workers.dev"
   }
   // A senha (API_SECRET) nunca fica aqui: npx wrangler secret put API_SECRET
 }

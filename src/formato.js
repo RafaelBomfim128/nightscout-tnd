@@ -12,6 +12,12 @@ export function sha1(texto) {
     .then((b) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join(''));
 }
 
+// A senha pode vir inteira (API_SECRET) ou só o SHA-1 dela (API_SECRET_HASH, usado pelo criador).
+export async function hashDaSenha(env) {
+  if (/^[0-9a-f]{40}$/.test(env.API_SECRET_HASH ?? '')) return env.API_SECRET_HASH;
+  return env.API_SECRET?.length >= 12 ? sha1(env.API_SECRET) : null;
+}
+
 export function iguais(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
   let d = 0;
@@ -61,8 +67,9 @@ export function passa(doc, filtros) {
 }
 
 // Descobre o intervalo de dias pedido, para ler só os blocos necessários.
-export function janela(filtros, campos, padraoMs, agora) {
-  let de = -Infinity, ate = agora + 2 * DIA, tem = false;
+// alem: até onde olhar no futuro quando só o começo foi pedido (a página Admin procura registros com data errada).
+export function janela(filtros, campos, padraoMs, agora, alem = 2 * DIA) {
+  let de = -Infinity, ate = Infinity, tem = false;
   for (const { campo, op, valor } of filtros) {
     if (!campos.includes(campo)) continue;
     const ms = emMs(valor);
@@ -71,6 +78,7 @@ export function janela(filtros, campos, padraoMs, agora) {
     if (op === '$lte' || op === '$lt' || op === '$eq') { ate = Math.min(ate, ms); tem = true; }
   }
   if (!tem) de = agora - padraoMs;
+  if (ate === Infinity) ate = agora + (tem ? alem : 2 * DIA);
   return { de, ate };
 }
 
