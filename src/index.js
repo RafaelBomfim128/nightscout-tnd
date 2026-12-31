@@ -4,7 +4,7 @@ import { NIGHTSCOUT } from './nightscout/versao.js';
 import { papeisPadrao, status } from './oficial.js';
 export { Nuvem } from './nuvem.js';
 
-const VERSAO = '0.7.1';
+const VERSAO = '0.7.2';
 const CORS = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'GET, HEAD, POST, PUT, DELETE, OPTIONS',

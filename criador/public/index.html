@@ -8,6 +8,7 @@
 <link rel="icon" href="/favicon.png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="stylesheet" href="/criador.css">
+<script>if (/[?&]etapa=escolher/.test(location.search)) document.documentElement.className = 'voltando'; // quem volta da Cloudflare já vê o "Procurando"</script>
 </head>
 <body>
 <header><div class="largura"><a class="marca" href="https://tecnologiasnodiabetes.com.br"><img src="/logo.webp" alt="" width="38" height="38"><span><strong>Tecnologias</strong><small>no Diabetes</small></span></a><span class="selo">Em teste</span></div></header>
@@ -34,10 +35,11 @@
   </section>
 
   <section id="t-escolher" class="tela" hidden>
+    <div class="cartao carregando" id="carregando" role="status"><i class="giro" aria-hidden="true"></i><div><h2>Procurando na sua conta…</h2><p id="carregando-texto">A Cloudflare leva alguns segundos para responder. Deixe esta página aberta.</p></div></div>
     <div class="cartao" id="caixa-conta" hidden><label for="conta">Conta da Cloudflare</label><select id="conta"></select></div>
     <div class="cartao" id="existentes" hidden><h2>Você já tem um Nightscout aqui</h2><div id="lista-existentes"></div><button type="button" class="leve" id="mostrar-novo">Criar outro, para outra pessoa</button><p class="nota">Dois Nightscouts na mesma conta dividem o limite gratuito do dia.</p></div>
     <p class="cartao atencao" id="outro-ns" hidden></p>
-    <form class="cartao" id="novo">
+    <form class="cartao" id="novo" hidden>
       <h2 id="titulo-form">Dados do Nightscout</h2>
       <div id="campo-nome">
         <label for="nome">Nome do endereço</label>
@@ -52,7 +54,7 @@
       <button class="botao" id="criar">Criar meu Nightscout</button>
       <button type="button" class="leve" id="cancelar" hidden>Voltar</button>
     </form>
-    <button type="button" class="texto" id="sair">Sair e apagar a autorização</button>
+    <button type="button" class="texto" id="sair" hidden>Sair e apagar a autorização</button>
   </section>
 
   <section id="t-andamento" class="tela" hidden>

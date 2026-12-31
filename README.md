@@ -37,7 +37,7 @@ A pessoa entra com a Cloudflare, autoriza, escolhe nome e senha, e o programa é
 
 No plano grátis, cada pedido a um Worker faz no máximo 50 chamadas, e ler um arquivo do pacote conta como uma. Por isso `empacotar.mjs` junta os arquivos pequenos em `juntos.txt`. O teste do criador imita esse limite.
 
-Para ligar, crie um OAuth client na Cloudflare (Manage account › OAuth clients), com o endereço de retorno `<endereço do criador>/api/volta` e a permissão **Workers › Admin** (`workers-scripts.admin`, a única que permite criar um programa novo). O Client ID vai em `criador/wrangler.jsonc`; o segredo, com `npm run segredo`, que pergunta o valor (nunca escreva o segredo no próprio comando). Enquanto for privado, só os membros daquela conta conseguem autorizar. Para abrir a outras pessoas, a Cloudflare exige verificar o domínio (TXT no DNS), e isso não pode ser desfeito.
+Para ligar, crie um OAuth client na Cloudflare (Manage account › OAuth clients), com o endereço de retorno `<endereço do criador>/api/volta` e a permissão **Workers › Admin** (`workers-scripts.admin`, a única que permite criar um programa novo). O Client ID vai em `criador/wrangler.jsonc`; o segredo, com `npm run segredo`, que pergunta o valor (nunca escreva o segredo no próprio comando). Para trocar o segredo: nos três pontinhos do cadastro, **Manage secrets › Generate new secret**; grave o novo e só depois apague o antigo. Enquanto for privado, só os membros daquela conta conseguem autorizar. Para abrir a outras pessoas, a Cloudflare exige verificar o domínio (TXT no DNS), e isso não pode ser desfeito.
 
 Ao mudar o programa: suba a versão no `package.json` **e** em `src/index.js`, rode `npm test` e `npm run criador`. Quem já instalou vê o aviso "Há uma versão nova" na tela Mais.
 

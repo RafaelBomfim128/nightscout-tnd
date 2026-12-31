@@ -29,12 +29,15 @@ const sha1 = async (t) => [...new Uint8Array(await crypto.subtle.digest('SHA-1',
 // ---------- Escolher ----------
 const contaAtual = () => contas.find((c) => c.id === $('conta').value) ?? contas[0];
 async function carregar() {
-  mostrar('escolher', 1); $('novo').hidden = true;
+  mostrar('escolher', 1); document.documentElement.className = '';
+  // Enquanto a Cloudflare não responde, só aparece o "Procurando": nada de botões para tocar por engano.
+  for (const id of ['caixa-conta', 'existentes', 'outro-ns', 'novo', 'sair']) $(id).hidden = true;
+  $('carregando').hidden = false; const demora = setTimeout(() => { $('carregando-texto').textContent = 'Ainda procurando. Com a internet lenta, demora um pouco mais.'; }, 8000);
   try { [contas, versao] = await Promise.all([insistir(() => chamar('contas')), fetch('/versao.json').then((r) => r.json()).then((j) => j.versao).catch(() => null)]); }
-  catch (e) { mostrar('inicio', 0); if (e.codigo !== 'sessao') erro(e.message); return; }
+  catch (e) { mostrar('inicio', 0); if (e.codigo !== 'sessao') erro(e.message); return; } finally { clearTimeout(demora); }
   if (!contas.length) { mostrar('inicio', 0); erro('Não achei nenhuma conta na autorização. Entre de novo e escolha a sua conta.'); return; }
   $('conta').replaceChildren(...contas.map((c) => criar('option', { value: c.id, textContent: c.nome }))); $('caixa-conta').hidden = contas.length < 2;
-  desenharConta();
+  $('carregando').hidden = true; $('sair').hidden = false; desenharConta();
 }
 function desenharConta() {
   const c = contaAtual(), nossos = c.programas.filter((p) => p.nosso), outros = c.programas.filter((p) => !p.nosso);

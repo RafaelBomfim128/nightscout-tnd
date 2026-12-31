@@ -34,7 +34,7 @@ async function chamar(caminho, { corpo, method = corpo ? 'POST' : 'GET' } = {}, 
   return j;
 }
 
-const mostrar = (qual) => { for (const id of ['aviso', 'entrar', 'painel']) $(id).hidden = id !== qual; $('menu').hidden = $('vivo').hidden = qual !== 'painel'; if (qual !== 'painel') document.title = 'Meu Nightscout'; }; // sem painel, o título não pode ficar com um valor antigo
+const mostrar = (qual) => { for (const id of ['carregando', 'aviso', 'entrar', 'painel']) $(id).hidden = id !== qual; $('menu').hidden = $('vivo').hidden = qual !== 'painel'; if (qual !== 'painel') document.title = 'Meu Nightscout'; }; // sem painel, o título não pode ficar com um valor antigo
 
 async function avisar(falha) {
   let titulo, texto, itens = []; voltaEm = 0;
